@@ -2471,7 +2471,13 @@ function _sbKin(J, code){
    confirmed — a legacy code that SPLIT into several districts must not be listed. The card says
    which code the layer gave and which one the setbacks are for. */
 var SB_LEGACY = {
-  cape_coral: { 'R-1A': 'R1', 'R-1B': 'R1' }
+  cape_coral: { 'R-1A': 'R1', 'R-1B': 'R1' },
+  /* Sarasota County's zoning layer still labels land with the pre-2003 estate districts. The UDC prints ONE
+     Open Use Estate district, "OUE" (1 DU / 5 acres — the old OUE-1), and says outright that the old 2-acre
+     district was converted: "parcels converted from OUE-2 to RE-1" (§ 124-76, RE district). Verified on
+     Municode 30 Nov 2026 — the county layer returns OUE-1, OUE-2 and their /PUD, /RSZ… overlays.
+     8101 Coash Rd (OUE-1) is what turned it up. */
+  sarasota_county: { 'OUE-1': 'OUE', 'OUE-2': 'RE-1' }
 };
 function _sbLegacy(key, code){
   var m = SB_LEGACY[key];
@@ -2489,7 +2495,11 @@ function setbacksFor(cityName, countyName, code){
     hit = _sbFind(ck, code);
     return { key: ck, jur: _SB[ck], row: hit || null };
   }
-  if(nk){ hit = _sbFind(nk, code); return { key: nk, jur: _SB[nk], row: hit || null }; }
+  if(nk){
+    var lc2 = _sbLegacy(nk, code);
+    if(lc2) return { key: nk, jur: _SB[nk], row: _sbFind(nk, lc2) || null, legacyFrom: String(code), legacyTo: lc2 };
+    hit = _sbFind(nk, code); return { key: nk, jur: _SB[nk], row: hit || null };
+  }
   return null;
 }
 
@@ -2587,12 +2597,39 @@ function renderSetbacks(cityName, countyName, code){
               ? codeVerifyBadgeAll(f.key) : '';
   if(!r){
     if(code == null || String(code).trim() === '') return '';
+    /* An old code that maps to today's district, where the code prints that district in more than one
+       row (Sarasota's OUE and RE-1 each have residential and nonresidential standards). Say what the
+       layer called it, what it is now, and show the rows. */
+    if(f.legacyTo){
+      var lfam = _sbCat(J, f.legacyTo);
+      if(lfam) return '<div class="freshline snap" style="margin-top:10px"><span class="badge unk">▣ REQUIRED</span> '
+           + 'setbacks · ' + esc(f.legacyTo) + ' · ' + esc(J.name) + badge + '</div>'
+           + '<div class="note">The zoning layer reported the old code <b>' + esc(f.legacyFrom) + '</b>. '
+           + esc(J.name) + ' replaced it with <b>' + esc(f.legacyTo) + '</b>; these are the ' + esc(f.legacyTo) + ' setbacks.</div>'
+           + '<div class="sb-rule"><k>' + esc(f.legacyTo) + ' has more than one set of standards</k>'
+           + esc(J.name) + ' prints <b>' + lfam.codes.length + '</b> rows for ' + esc(f.legacyTo)
+           + '.' + (lfam.codes.some(function(c){ return /nonresidential/i.test(c); }) ? ' A house on the lot uses the residential row.' : ' Use the row that matches the lot.') + '</div>'
+           + _sbFamily(J, lfam.codes)
+           + _sbSitewide(J) + _sbEquip(J, f.legacyTo);
+    }
     /* The layer gave a CATEGORY, not a district. Sarasota's city layer classifies parcels as
        "Residential Single Family"; the code prints five of those (RSF-1 through RSF-4 and RSF-E)
        with different side yards. There is no way to pick one from the label, and picking one
        anyway would be inventing a setback. So show the family and let the reader take the answer
        off the zoning map — which is strictly more than the dead end this used to be. */
     var fam = _sbCat(J, code);
+    /* The layer DID give a district — the code just prints it in more than one row (Sarasota's OUE and RE-1:
+       residential and nonresidential; RSF-2: conventional and cluster subdivision). Not a category. */
+    if(fam && fam.codes.length && fam.codes.every(function(c){ return _sbNorm(c) === _sbNorm(code); })){
+      return '<div class="freshline snap" style="margin-top:10px"><span class="badge unk">▣ REQUIRED</span> '
+           + 'setbacks · ' + esc(String(code)) + ' · ' + esc(J.name) + badge + '</div>'
+           + '<div class="sb-rule"><k>' + esc(_sbNorm(code)) + ' has more than one set of standards</k>'
+           + esc(J.name) + ' prints <b>' + fam.codes.length + '</b> rows for ' + esc(_sbNorm(code))
+           + '. Use the row that matches the lot'
+           + (fam.codes.some(function(c){ return /\(residential/i.test(c); }) && fam.codes.some(function(c){ return /nonresidential/i.test(c); }) ? ' (a house uses the residential row)' : '') + '.</div>'
+           + _sbFamily(J, fam.codes)
+           + _sbSitewide(J) + _sbEquip(J, code);
+    }
     if(fam){
       return '<div class="freshline snap" style="margin-top:10px"><span class="badge unk">▣ REQUIRED</span> '
            + 'setbacks · ' + esc(String(code)) + ' · ' + esc(J.name) + badge + '</div>'

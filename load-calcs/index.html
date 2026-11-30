@@ -3567,6 +3567,7 @@ function aogNewJobConfirm() {
 // and the fresh defaults are then written over the saved slot, so even a stale
 // copy left in storage is overwritten rather than restored later.
 function aogResetJob(){
+  window.__aogJobHandle = null;           // a fresh job saves to the remembered folder, not the last loaded job's
   aogClearSaved();                       // blocks autosave + removes the key
   if(document.activeElement && document.activeElement.blur){
     try{ document.activeElement.blur(); }catch(e){}
@@ -4388,12 +4389,15 @@ function downloadBlob(blob, fileName){
   var isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
   if(window.showSaveFilePicker && !isMobile){
     var isPdf = /\.pdf$/i.test(fileName);
-    window.showSaveFilePicker({
+    // A job that was LOADED: open Save As in the folder its PDF came from. Otherwise the browser's memory for this
+    // calculator (the folder last loaded from or saved to). Not both at once — a remembered folder could win over it.
+    var where = window.__aogJobHandle ? { startIn: window.__aogJobHandle } : { id: 'aog-loadcalc-jobs' };
+    window.showSaveFilePicker(Object.assign({
       suggestedName: fileName,
       types: [ isPdf
         ? { description:'PDF document', accept:{'application/pdf':['.pdf']} }
         : { description:'JPEG image',   accept:{'image/jpeg':['.jpg','.jpeg']} } ]
-    }).then(function(handle){
+    }, where)).then(function(handle){
       return handle.createWritable().then(function(w){
         return Promise.resolve(w.write(blob)).then(function(){ return w.close(); });
       });
@@ -4462,7 +4466,22 @@ function aogPdfPayload(){
   return AOG_PDF_TAG + ':' + aogB64Encode(JSON.stringify(snap)) + ':ENDAOGJOB';
 }
 
+/* SAVE GOES BACK TO THE JOB'S FOLDER (v3.1.6, computer only). On desktop Chrome / Edge the LOAD button uses the
+   browser's own Open dialog, which hands back the file's handle. The next ⌘ PDF / image save then opens its Save As
+   dialog in the SAME folder the job was loaded from. Phones, Safari and Firefox keep the plain file box. */
+function aogCanPickFiles(){ return !!window.showOpenFilePicker && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent); }
 function aogLoadPick(){
+  if(aogCanPickFiles()){
+    window.showOpenFilePicker({ id:'aog-loadcalc-jobs', multiple:false,
+      types:[{ description:'Load Calc job PDF', accept:{ 'application/pdf':['.pdf'] } }] })
+    .then(function(hs){ var h = hs && hs[0]; if(!h) return;
+      return h.getFile().then(function(f){ window.__aogJobHandle = h; aogReadJobFile(f); }); })
+    .catch(function(err){
+      if(err && err.name === 'AbortError') return;                     // closed the dialog
+      var el = document.getElementById('aog_job_in'); if(el){ el.value=''; el.click(); }   // anything else: the plain file box
+    });
+    return;
+  }
   var el = document.getElementById('aog_job_in');
   if(el){ el.value = ''; el.click(); }
 }
@@ -4477,6 +4496,11 @@ function aogExtractPayload(bytes){
 function aogLoadFromFile(input){
   var f = input && input.files && input.files[0];
   if(!f) return;
+  window.__aogJobHandle = null;          // picked with the plain file box: the browser doesn't say which folder it came from
+  aogReadJobFile(f, function(){ input.value=''; });
+}
+function aogReadJobFile(f, reset){
+  var input = { set value(v){ if(reset) reset(); } };
   var rdr = new FileReader();
   rdr.onerror = function(){ input.value=''; alert('Could not read that file.'); };
   rdr.onload = function(){
