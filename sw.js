@@ -78,6 +78,7 @@ var cacheProgress = { percent: 0, label: '', done: false };
 var CHANGELOG = [
   '📋 SITE VISIT — the Other / Special box on page 1 now runs all the way down to the footer when printed or saved as a PDF, so there\'s room to draw.',
   '🏛 PROPERTY LOOKUP — Sarasota County land still mapped under the old OUE-1 / OUE-2 districts now shows the district that replaced it (OUE or RE-1) and its setbacks.',
+  '📐 SITE ANNOTATOR — when a PDF\'s lettering is drawn as lines (common from AutoCAD), the scale is now read off the drawing itself: the written 1" = 30\' or the bar scale.',
   '🧮 LOAD CALCS — on a computer, after ⤒ LOAD opens a job PDF, saving the PDF or image opens right in the folder that job came from.',
 ]
 //
