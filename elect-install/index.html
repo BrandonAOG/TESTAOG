@@ -2617,6 +2617,13 @@ function forceDesktopLayout() {
   document.querySelectorAll(P2 + '.wireway-polaris-row').forEach(el => setInline(el, { rowGap: '10px', columnGap: '10px' }));
   const pg2 = document.getElementById('page2');
   if (pg2) setInline(pg2, { border: '1px solid rgba(211,94,19,0.5)', borderBottomColor: '#D35E13', backgroundColor: '#ffffff' });
+  /* v3.1.6: Site Visit's page 2 now sits on its sheet with a 14px top margin and its footer dropped to the bottom of
+     the sheet, the same distance from the border as page 1's (Site Visit's _svFillOtherSpecial). Same here. */
+  if (pg2) {
+    setInline(pg2, { paddingTop: '14px', paddingBottom: '6px' });
+    const f2 = pg2.querySelector('.aog-printfoot');
+    if (f2) setInline(f2, { marginTop: '4px' });   // the drop to the bottom is measured in the render copy (_eiDropPage2Footer)
+  }
   // Empty Length boxes print blank, like Site Visit (no "—").
   const _ph = [];
   document.querySelectorAll(P2 + 'input[placeholder]').forEach(el => { _ph.push([el, el.getAttribute('placeholder')]); el.setAttribute('placeholder', ''); });
@@ -2637,6 +2644,24 @@ function forceDesktopLayout() {
   };
 }
 
+// Page 2's footer drops to the bottom of the sheet — measured in html2canvas's render copy, exactly as Site Visit does
+// (its _svFillOtherSpecial), so the two page 2s keep lining up row for row (tests/page2-match.spec.js).
+function _eiDropPage2Footer(doc) {
+  try {
+    const pg = doc.getElementById('page2'); if (!pg) return;
+    const f = pg.querySelector('.aog-printfoot'); if (!f) return;
+    const r = pg.getBoundingClientRect(), h = Math.max(r.height, pg.scrollHeight);
+    const more = Math.floor(r.width * (11 - 0.3) / (8.5 - 0.3)) - 2 - Math.ceil(h);
+    if (more > 4) f.style.setProperty('margin-top', (4 + more) + 'px', 'important');
+  } catch (e) {}
+}
+function _eiH2C(el, opts) {
+  const o = Object.assign({}, opts), inner = o.onclone;
+  o.onclone = function (d, cel) { const r = inner ? inner(d, cel) : null;
+    if (r && typeof r.then === 'function') return r.then(function () { _eiDropPage2Footer(d); });
+    _eiDropPage2Footer(d); };
+  return html2canvas(el, o);
+}
 // ===== FIT CAPTURE TO A SHEET WITH 0.15in MARGINS + DRAW THE ORANGE FRAME =====
 // The page is scaled to sit inside a 0.15in margin on all sides (matching the
 // print margins), so there's clean white space around it — no edge-to-edge
@@ -2911,7 +2936,7 @@ function captureAndShare() {
         var fname = buildFilename('jpg', idx + 1, pages.length);
         var restoreFill = fitPageToSheet(page);
         var capH = measureFullHeight(page);
-        return _withTimeout(html2canvas(page, { scale: captureScale, useCORS: true, backgroundColor: '#fff', logging: false, width: 1050, windowWidth: 1050, windowHeight: capH, scrollX: 0, scrollY: 0, onclone: _sanitizeCloneForCapture, ignoreElements: function(el){ return !!(el.classList && el.classList.contains("tbl-clear-btn")); } }), 45000, 'Page ' + (idx + 1) + ' render')
+        return _withTimeout(_eiH2C(page, { scale: captureScale, useCORS: true, backgroundColor: '#fff', logging: false, width: 1050, windowWidth: 1050, windowHeight: capH, scrollX: 0, scrollY: 0, onclone: _sanitizeCloneForCapture, ignoreElements: function(el){ return !!(el.classList && el.classList.contains("tbl-clear-btn")); } }), 45000, 'Page ' + (idx + 1) + ' render')
           .then(function (canvas) {
             restoreFill();
             _updateRenderOverlay('Page ' + (idx + 1) + ' of ' + pages.length + ' rendered…');
@@ -3068,7 +3093,7 @@ function saveForAndroid() {
       seq = seq.then(function () {
         const restoreFill = fitPageToSheet(page);
         const capH = measureFullHeight(page);
-        return _withTimeout(html2canvas(page, { scale: captureScale, useCORS: true, backgroundColor: '#fff', logging: false, width: 1050, windowWidth: 1050, windowHeight: capH, scrollX: 0, scrollY: 0, onclone: _sanitizeCloneForCapture, ignoreElements: function(el){ return !!(el.classList && el.classList.contains("tbl-clear-btn")); } }), 45000, 'Page ' + (idx + 1) + ' render')
+        return _withTimeout(_eiH2C(page, { scale: captureScale, useCORS: true, backgroundColor: '#fff', logging: false, width: 1050, windowWidth: 1050, windowHeight: capH, scrollX: 0, scrollY: 0, onclone: _sanitizeCloneForCapture, ignoreElements: function(el){ return !!(el.classList && el.classList.contains("tbl-clear-btn")); } }), 45000, 'Page ' + (idx + 1) + ' render')
           .then(function (canvas) {
             restoreFill();
             _updateRenderOverlay('Page ' + (idx + 1) + ' of ' + pages.length + ' rendered…');
@@ -3462,7 +3487,7 @@ async function saveFillablePdf() {
     var jobs = Array.prototype.map.call(pages, function (page, jIdx) {
       var restoreFill = (typeof fitPageToSheet === 'function') ? fitPageToSheet(page) : function(){};
       var capH = (typeof measureFullHeight === 'function') ? measureFullHeight(page) : page.scrollHeight;
-      return _withTimeout(html2canvas(page, { scale: captureScale, useCORS: true, backgroundColor: '#fff', logging: false, width: 1050, windowWidth: 1050, windowHeight: capH, scrollX: 0, scrollY: 0, onclone: _sanitizeCloneForCapture, ignoreElements: function(el){ return !!(el.classList && el.classList.contains('tbl-clear-btn')); } }), 45000, 'Page ' + (jIdx + 1) + ' render')
+      return _withTimeout(_eiH2C(page, { scale: captureScale, useCORS: true, backgroundColor: '#fff', logging: false, width: 1050, windowWidth: 1050, windowHeight: capH, scrollX: 0, scrollY: 0, onclone: _sanitizeCloneForCapture, ignoreElements: function(el){ return !!(el.classList && el.classList.contains('tbl-clear-btn')); } }), 45000, 'Page ' + (jIdx + 1) + ' render')
         .then(function (canvas) {
           restoreFill();
           _updateRenderOverlay('Page ' + (jIdx + 1) + ' of ' + pages.length + ' rendered…');
