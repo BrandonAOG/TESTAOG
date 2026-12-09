@@ -441,3 +441,21 @@ test('estimate: pulled from this device or its PDF✎, it fills the summary with
   }, ESTIMATE);
   expect(got).toBe('Brian Barrett');
 });
+
+test('AI read: a retired saved model is swapped for the current default and the read still works', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await page.addInitScript(() => { try { localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); localStorage.setItem('aog_anthropic_model', 'claude-sonnet-4-5'); localStorage.removeItem('aog_genpack_job_v1'); } catch (e) {} });
+  const models = [];
+  await page.route(/api\.anthropic\.com\/v1\/messages/, async r => {
+    const body = JSON.parse(r.request().postData()); models.push(body.model);
+    if (body.model === 'claude-sonnet-4-5') return r.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ type: 'error', error: { type: 'not_found_error', message: 'model: claude-sonnet-4-5 was retired' } }) });
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ fields: { sqft: 3700, floodZone: 'AE' }, flags: [] }) }] }) });
+  });
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await page.fill('#transcript', EXAMPLE);
+  await page.click('#readBtn');
+  await expect(page.locator('[data-k="sqft"]')).toHaveValue('3700');
+  expect(models).toEqual(['claude-sonnet-4-5', 'claude-sonnet-5-5']);
+  expect(await page.evaluate(() => localStorage.getItem('aog_anthropic_model'))).toBe('claude-sonnet-5-5');
+  await expect(page.locator('#flagList')).toContainText('switched to claude-sonnet-5-5');
+});

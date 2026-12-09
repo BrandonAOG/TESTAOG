@@ -173,10 +173,10 @@ details.settings summary::before{content:'⚙ ';color:var(--accent)}
         <label for="apiKey">Anthropic API key (stays on this device only)</label>
         <input type="password" id="apiKey" placeholder="sk-ant-..." autocomplete="off">
         <div class="row2" style="margin-top:10px">
-          <div><label for="model">Model</label><input type="text" id="model" placeholder="claude-sonnet-4-5"></div>
+          <div><label for="model">Model</label><input type="text" id="model" placeholder="claude-sonnet-5-5"></div>
           <div style="display:flex;align-items:flex-end"><button class="btn small" style="width:100%" onclick="saveKey()">Save</button></div>
         </div>
-        <div class="hint">Same key as the old Walkthrough tool. It's kept only in this browser and sent only to Anthropic. Without a key GenPack still reads your narration; the key adds the survey, panel schedules and nameplates.</div>
+        <div class="hint">Model: <b>claude-sonnet-5-5</b> unless you want another. If Anthropic retires the one saved here, GenPack switches back to this one on its own. Same key as the old Walkthrough tool. It's kept only in this browser and sent only to Anthropic. Without a key GenPack still reads your narration; the key adds the survey, panel schedules and nameplates.</div>
       </div>
     </details>
   </div>
@@ -294,7 +294,9 @@ function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,function(c){retur
 function confirmBox(msg, title, ok){ return window.AOGConfirm ? AOGConfirm(msg,{title:title||'GENPACK',confirmText:ok||'OK'}) : Promise.resolve(window.confirm(msg)); }
 
 /* ---------- key / model (shared with the old Walkthrough tool) ---------- */
-var K_KEY='aog_anthropic_key', K_MODEL='aog_anthropic_model', DEFAULT_MODEL='claude-sonnet-4-5';
+// Default: Claude Sonnet 5.5 (Sonnet 4.5 was retired on the Claude API 11/30/26). A model the API
+// reports as missing or retired is swapped for this one automatically and the change is saved.
+var K_KEY='aog_anthropic_key', K_MODEL='aog_anthropic_model', DEFAULT_MODEL='claude-sonnet-5-5';
 function getKey(){ try{return (localStorage.getItem(K_KEY)||'').trim()}catch(e){return ''} }
 function getModel(){ try{return (localStorage.getItem(K_MODEL)||DEFAULT_MODEL).trim()||DEFAULT_MODEL}catch(e){return DEFAULT_MODEL} }
 function refreshKeyState(){ var el=$('keyState'); if(getKey()){ el.textContent='✓ key saved'; el.className='keystate set'; } else { el.textContent='— no key yet'; el.className='keystate unset'; } }
@@ -576,13 +578,27 @@ function aiPrompt(){
   "(AC units, hose bibs, windows, gas meter near the generator, panel brand recalls).";
 }
 async function aiRead(text){
+  try{ return await aiReadWith(text, getModel()); }
+  catch(err){
+    var m=String(err&&err.message||'');
+    if(getModel()!==DEFAULT_MODEL && /model|not[_ ]found|retired|deprecat/i.test(m) && /not[_ ]found|retired|deprecat|does not exist|invalid/i.test(m)){
+      var old=getModel();
+      try{ localStorage.setItem(K_MODEL, DEFAULT_MODEL); }catch(e){} $('model').value=DEFAULT_MODEL;
+      await aiReadWith(text, DEFAULT_MODEL);
+      job.aiFlags.unshift('The saved model '+old+' is no longer available — switched to '+DEFAULT_MODEL+' and saved it.');
+      return;
+    }
+    throw err;
+  }
+}
+async function aiReadWith(text, model){
   var content=[];
   if(survey){ if(survey.kind==='pdf') content.push({type:'document',source:{type:'base64',media_type:'application/pdf',data:survey.b64}}); else content.push({type:'image',source:{type:'base64',media_type:survey.media,data:survey.b64}}); }
   photos.forEach(function(p,i){ if(p.label) content.push({type:'text',text:'Picture '+(i+1)+': '+p.label}); content.push({type:'image',source:{type:'base64',media_type:p.media,data:p.b64}}); });
   content.push({type:'text',text:'Transcript:\n'+(text||'(none)')+'\n\nAlready heard:\n'+JSON.stringify(job.v)+'\n\nReturn the JSON.'});
   var r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
     headers:{'content-type':'application/json','x-api-key':getKey(),'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-    body:JSON.stringify({model:getModel(),max_tokens:3000,system:aiPrompt(),messages:[{role:'user',content:content}]})});
+    body:JSON.stringify({model:model,max_tokens:3000,system:aiPrompt(),messages:[{role:'user',content:content}]})});
   var j=await r.json().catch(function(){return null;});
   if(!r.ok) throw new Error((j&&j.error&&j.error.message)||('HTTP '+r.status));
   var txt=(j&&j.content||[]).map(function(c){return c.text||'';}).join('');
