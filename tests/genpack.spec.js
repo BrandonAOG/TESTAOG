@@ -402,3 +402,42 @@ test('live record: narration becomes the transcript and each named stop keeps a 
   await expect(page.locator('[data-k="address"]')).toHaveValue('1234 Example Lane, Naples');
   await expect(page.locator('[data-k="svcAmps"]')).toHaveValue('200');
 });
+
+/* ---------------------------------------------------------- the hub's Estimate form → GenPack */
+const ESTIMATE = { name: 'Brian Barrett', address: '671 S Barfield Dr', address2: 'Marco Island, FL 34145', hoa: '', sqft: '3,200', flood_zone: 'AE 10',
+  parcel: '57900760005 / Marco Island', gen_brand: 'Generac', gen_size: '28kW', placement: ['Back'], elec_run_ft: '65', run: ['attic'], wiring: ['aluminum'],
+  num_ts: '2', ts_type_desc: '200A 20 Space', ts_placement: 'Meter', grnd_y: 'Y', ls_y: 'Y', circuits_60a: '2', circuits_100a: '0', coverage: ['whole', 'pool'],
+  pad: ['elevated', 'bolted'], stand_height: '3.5 ft', fuel_type: ['needs_tank'], new_tank_size: '500 UG', existing_tank_size: '', gas_appliances: [],
+  fuel_underground: '25', fuel_aboveground: '8', fuel_attic: '', gen_notes: 'FPL shutdown needed', pad_notes: '', gas_notes: '', ready_notes: '' };
+
+test('estimate: the Estimate form maps onto the summary (Barfield)', () => {
+  test.skip(test.info().project.name !== 'desktop', 'node check');
+  const G = rules(), { v } = G.estimateToFields(ESTIMATE);
+  expect(v).toMatchObject({ customer: 'Brian Barrett', address: '671 S Barfield Dr, Marco Island, FL 34145', sqft: 3200, floodZone: 'AE', bfe: 10,
+    jurisdiction: 'Marco Island', genBrand: 'Generac', genKw: 28, genSpot: 'back of the house', runFt: 65, runType: 'attic', wireMat: 'AL', swCount: '2',
+    swAmps: '200', groundingUpdate: 'yes', lmModules: 2, hasPool: 'yes', genOnStand: 'yes', standFt: 3.5, fuel: 'lp', tankNew: 'new', tankGal: '500',
+    tankPlace: 'UG', gasPolyFt: 25, gasRigidFt: 8, notes: 'FPL shutdown needed' });
+});
+
+test('estimate: pulled from this device or its PDF✎, it fills the summary with no AI key; pictures say they need the key', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await page.addInitScript(e => { try { localStorage.setItem('aog_estimate_draft', JSON.stringify(Object.assign({ __saved_at: Date.now() }, e))); localStorage.removeItem('aog_anthropic_key'); localStorage.removeItem('aog_genpack_job_v1'); } catch (x) {} }, ESTIMATE);
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await page.click('#estBtn');
+  await expect(page.locator('#estName')).toContainText('Brian Barrett');
+  await page.setInputFiles('#photoInput', { name: 'estimate-photo.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64') });
+  await expect(page.locator('#photoRow .thumb')).toHaveCount(1);
+  await page.click('#readBtn');
+  await expect(page.locator('[data-k="customer"]')).toHaveValue('Brian Barrett');
+  await expect(page.locator('[data-k="genKw"]')).toHaveValue('28');
+  await expect(page.locator('[data-k="tankGal"]')).toHaveValue('500');
+  await expect(page.locator('#status')).toContainText('needs the AI key');
+  await expect(page.locator('#flagList')).toContainText('aren’t read without an AI key');
+  // the same data inside an Estimate PDF✎ (AOGDATA keyword)
+  const got = await page.evaluate(async e => {
+    const d = await PDFLib.PDFDocument.create(); d.addPage(); d.setKeywords(['AOGDATA:' + btoa(unescape(encodeURIComponent(JSON.stringify(e))))]);
+    const f = new File([await d.save()], 'Estimate.pdf', { type: 'application/pdf' });
+    return (await estimateFromPdf(f)).name;
+  }, ESTIMATE);
+  expect(got).toBe('Brian Barrett');
+});

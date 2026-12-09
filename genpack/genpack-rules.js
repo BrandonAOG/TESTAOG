@@ -326,6 +326,55 @@
     return { v: v, src: src };
   }
 
+  /* ---------------------------------------------------------- the hub's Estimate form
+     Reads an Estimate draft (this device) or the data inside an Estimate PDF✎ (the AOGDATA
+     keyword) into summary fields. Keys are the Estimate page's own element ids / names. */
+  function estimateToFields(d) {
+    var v = {}, src = {};
+    if (!d || typeof d !== 'object') return { v: v, src: src };
+    function put(k, val) { if (val === undefined || val === null || val === '' || (typeof val === 'number' && !isFinite(val))) return; v[k] = typeof val === 'string' ? val.trim() : val; src[k] = 'estimate'; }
+    function arr(k) { return Array.isArray(d[k]) ? d[k] : (d[k] ? [d[k]] : []); }
+    function yes(id) { return d[id + '_y'] ? 'yes' : d[id + '_n'] ? 'no' : ''; }
+    function num(x) { var m = /(\d+(?:\.\d+)?)/.exec(String(x || '').replace(/(\d),(\d{3})/g, '$1$2')); return m ? +m[1] : null; }
+    put('customer', d.name);
+    put('address', [d.address, d.address2].filter(function (x) { return x && String(x).trim(); }).join(', '));
+    if (d.hoa && String(d.hoa).trim()) put('hoa', 'yes');
+    put('sqft', num(d.sqft));
+    if (d.flood_zone) { var fz = /([A-Z]{1,2}\d{0,2})\s*(\d+(?:\.\d+)?)?/i.exec(d.flood_zone); if (fz) { put('floodZone', fz[1].toUpperCase()); if (fz[2]) put('bfe', +fz[2]); } }
+    var muni = String(d.parcel || '').replace(/[\d\-\/.#]+/g, ' ').replace(/\s+/g, ' ').replace(/^[\s,/|-]+|[\s,/|-]+$/g, '');
+    if (muni.length > 2) put('jurisdiction', muni);
+    var brand = String(d.gen_brand || '');
+    if (brand) { put('genBrand', /kohler|rehlko/i.test(brand) ? 'Kohler' : /generac/i.test(brand) ? 'Generac' : 'Other'); put('genModel', brand); }
+    put('genKw', num(d.gen_size));
+    var pl = arr('placement'); if (pl.length) put('genSpot', pl.join(' / ').toLowerCase() + ' of the house');
+    put('runFt', num(d.elec_run_ft));
+    var run = arr('run'); if (run.length) put('runType', /attic/.test(run[0]) ? 'attic' : /under/.test(run[0]) ? 'underground' : 'above ground');
+    var wr = arr('wiring'); if (wr.length) put('wireMat', /copper/.test(wr[0]) ? 'CU' : 'AL');
+    put('swCount', num(d.num_ts) ? String(num(d.num_ts)) : '');
+    var amps = /(\d{3})\s*A/i.exec(d.ts_type_desc || ''); if (amps) put('swAmps', amps[1]);
+    if (/meter[- ]?main/i.test(d.ts_placement || '')) put('meterType', 'meter main');
+    put('groundingUpdate', yes('grnd'));
+    var mods = (num(d.circuits_60a) || 0) + (num(d.circuits_100a) || 0); if (d.ls_y && mods) put('lmModules', mods); else if (d.ls_n) put('lmModules', 0);
+    var cov = arr('coverage'); if (cov.indexOf('pool') >= 0) put('hasPool', 'yes'); else if (cov.indexOf('no_pool') >= 0) put('hasPool', 'no');
+    var pad = arr('pad'); if (pad.indexOf('elevated') >= 0) { put('genOnStand', 'yes'); put('standFt', num(d.stand_height)); }
+    var fuel = arr('fuel_type');
+    if (fuel.indexOf('natural_gas') >= 0) put('fuel', 'ng');
+    else if (fuel.indexOf('needs_tank') >= 0 || d.new_tank_size || d.existing_tank_size) put('fuel', 'lp');
+    var tank = d.new_tank_size || d.existing_tank_size;
+    if (v.fuel === 'lp' && tank) {
+      put('tankNew', d.new_tank_size ? 'new' : 'existing');
+      var g = /(120|250|500|1,?000)/.exec(tank); if (g) put('tankGal', g[1].replace(',', ''));
+      var c = /(\d)\s*x/i.exec(tank); put('tankCount', c ? +c[1] : 1);
+      if (/\bUG\b|under/i.test(tank)) put('tankPlace', 'UG'); else if (/\bAG\b|above/i.test(tank)) put('tankPlace', 'AG');
+    }
+    var apps = arr('gas_appliances').map(function (a) { return a.replace(/_/g, ' '); });
+    if (apps.length) put('existingAppliances', apps.join(', '));
+    put('gasPolyFt', num(d.fuel_underground)); put('gasRigidFt', num(d.fuel_aboveground)); put('gasCsstFt', num(d.fuel_attic));
+    var notes = [d.gen_notes, d.pad_notes, d.gas_notes, d.ready_notes].filter(function (x) { return x && String(x).trim(); }).join(' · ');
+    put('notes', notes);
+    return { v: v, src: src };
+  }
+
   /* ============================================================ the sheet
      Every size, count and rule below comes from genpack-sheet.json, which
      genpack/tools/sheet2json.py builds from Eric's GenPack_Template_Sheet.xlsx.
@@ -1195,7 +1244,7 @@
 
   global.GenPack = {
     SRC: SRC, FIELDS: FIELDS, REQUIRED: REQUIRED,
-    useSheet: useSheet, sheetInfo: sheetInfo,
+    useSheet: useSheet, sheetInfo: sheetInfo, estimateToFields: estimateToFields,
     wordsToDigits: wordsToDigits, parseScript: parseScript, defaultMethod: defaultMethod,
     specFor: specFor, wireFor: wireFor, switchFor: switchFor, passThrough: passThrough, fullLoadBtu: fullLoadBtu,
     codeChecks: codeChecks, areasFor: areasFor, gasLegs: gasLegs, applianceBtu: applianceBtu, isoPick: isoPick, isoList: isoList,

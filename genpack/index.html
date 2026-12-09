@@ -101,6 +101,7 @@ details.settings summary::before{content:'⚙ ';color:var(--accent)}
 .src{font-family:'Share Tech Mono',monospace;font-size:10px;padding:2px 7px;border-radius:10px;white-space:nowrap;border:1px solid var(--border);color:var(--text2)}
 .src.heard{color:var(--success);border-color:var(--success)}
 .src.ai{color:var(--info);border-color:var(--info)}
+.src.estimate{color:var(--cyan);border-color:var(--cyan)}
 .src.rule{color:var(--accent);border-color:var(--accent)}
 .src.typed{color:var(--text);}
 .src.missing{color:var(--danger);border-color:var(--danger)}
@@ -184,7 +185,15 @@ details.settings summary::before{content:'⚙ ';color:var(--accent)}
   <div class="card" id="captureCard">
     <div class="card-title">1 · Capture the job</div>
 
-    <label>Site survey (PDF or photo)</label>
+    <label>Estimate form</label>
+    <div class="filebox"><span id="estName">Not pulled in yet</span>
+      <button class="btn small secondary" type="button" id="estBtn" onclick="useEstimateDraft()" style="text-transform:none;letter-spacing:0">Use this device's Estimate</button>
+      <label class="btn small secondary" for="estInput" style="margin:0;text-transform:none;letter-spacing:0">Estimate PDF</label>
+      <input type="file" id="estInput" accept="application/pdf" hidden>
+    </div>
+    <div class="hint">Reads the hub's Estimate (customer, address, generator, switches, runs, fuel, tank…) straight from its data — no AI key needed. A photo of a paper estimate needs the AI key.</div>
+
+    <label style="margin-top:14px">Site survey (PDF or photo)</label>
     <div class="filebox"><span id="surveyName">No survey yet</span>
       <label class="btn small secondary" for="surveyInput" style="margin:0;text-transform:none;letter-spacing:0">Choose</label>
       <input type="file" id="surveyInput" accept="application/pdf,image/*" hidden>
@@ -203,7 +212,7 @@ details.settings summary::before{content:'⚙ ';color:var(--accent)}
     <label style="margin-top:14px">Video + stills — panels (cover off), panel schedules straight on, nameplates</label>
     <div class="photorow" id="photoRow">
       <label class="addphoto" for="photoInput" title="Add video or photos">＋</label>
-      <input type="file" id="photoInput" accept="video/*,image/*" multiple hidden>
+      <input type="file" id="photoInput" accept="video/*,image/*,application/pdf" multiple hidden>
     </div>
     <div class="hint" id="photoHint">Up to 24 pictures. Video is cut into still frames.</div>
     <div id="liveSave"></div>
@@ -300,6 +309,7 @@ function saveJob(){ try{ job.transcript=$('transcript').value; localStorage.setI
 function loadJob(){
   try{ var raw=localStorage.getItem(JOB_KEY); if(raw){ var j=JSON.parse(raw); if(j&&j.v) job=Object.assign(job,j); } }catch(e){}
   $('transcript').value = job.transcript || '';
+  if (job.est) $('estName').textContent = 'Pulled in · ' + (job.estFrom || 'Estimate');
   if (Object.keys(job.v).length) { renderSummary(); }
   if (job.confirmed) buildPackage();
 }
@@ -309,7 +319,7 @@ function newJob(){
     if(!ok) return;
     try{ localStorage.removeItem(JOB_KEY); }catch(e){}
     job = { v:{}, src:{}, transcript:'', confirmed:false, layout:'', grounding:'Rods', kwDrawing:'', aiFlags:[] };
-    photos=[]; survey=null; renderPhotos(); $('surveyName').textContent='No survey yet'; $('transcript').value='';
+    photos=[]; survey=null; renderPhotos(); $('surveyName').textContent='No survey yet'; $('estName').textContent='Not pulled in yet'; $('transcript').value='';
     $('summaryCard').style.display='none'; $('packageCard').style.display='none'; setStatus(null);
     window.scrollTo({top:0,behavior:'smooth'});
   });
@@ -329,10 +339,37 @@ $('surveyInput').addEventListener('change', async function(e){
   var f=e.target.files[0]; e.target.value=''; if(!f) return;
   if (f.size > 25*1024*1024) { setStatus('err','That survey is over 25 MB — too big to send. Save a smaller copy or a photo of the page.'); return; }
   try{
-    if (f.type==='application/pdf') { var b64 = await fileB64(f); survey={kind:'pdf',name:f.name,b64:b64}; }
+    if (f.type==='application/pdf') { var est=null; try{ est=await estimateFromPdf(f); }catch(x){} if(est){ applyEstimate(est, f.name); return; } var b64 = await fileB64(f); survey={kind:'pdf',name:f.name,b64:b64}; }
     else { var d=await downscale(f,2000,0.82); survey={kind:'img',name:f.name,b64:d.b64,media:d.media}; }
     $('surveyName').textContent = f.name;
   }catch(err){ setStatus('err','Couldn’t read that survey file.'); }
+});
+/* ---------- the hub's Estimate form: its draft on this device, or the data inside its PDF✎ ---------- */
+function applyEstimate(d, from){
+  var r=G.estimateToFields(d), n=Object.keys(r.v).length;
+  if(!n){ setStatus('err','That Estimate has nothing filled in.'); return false; }
+  job.est=r.v; job.estFrom=from; saveJob();
+  $('estName').textContent=(d.name||'Estimate')+' · '+n+' items · '+from;
+  setStatus('info','Pulled '+n+' items from the Estimate. Narrate or record anything else, then tap ✨ Read the walk-through.');
+  return true;
+}
+function useEstimateDraft(){
+  var raw=null; try{ raw=localStorage.getItem('aog_estimate_draft'); }catch(e){}
+  if(!raw){ setStatus('err','No Estimate saved on this device. Open the Estimate form here, or choose its PDF.'); return; }
+  try{ var d=JSON.parse(raw); applyEstimate(d, 'this device'+(d.__saved_at?', saved '+new Date(d.__saved_at).toLocaleString():'')); }catch(e){ setStatus('err','Couldn’t read the Estimate draft.'); }
+}
+// The PDF✎ the Estimate makes carries its data as AOGDATA:<base64 JSON> in the PDF keywords.
+async function estimateFromPdf(file){
+  if(!window.PDFLib) throw new Error('PDF library not loaded');
+  var doc=await PDFLib.PDFDocument.load(await file.arrayBuffer(), {ignoreEncryption:true, updateMetadata:false});
+  var kw=String(doc.getKeywords()||''), m=/AOGDATA:([A-Za-z0-9+/=]+)/.exec(kw);
+  if(!m) return null;
+  return JSON.parse(decodeURIComponent(escape(atob(m[1]))));
+}
+$('estInput').addEventListener('change', async function(e){
+  var f=e.target.files[0]; e.target.value=''; if(!f) return;
+  try{ var d=await estimateFromPdf(f); if(!d){ setStatus('err','That PDF has no Estimate data in it. Use a PDF saved with the Estimate’s 📝 PDF✎ button, or add it as a picture with the AI key.'); return; } applyEstimate(d, f.name); }
+  catch(err){ setStatus('err','Couldn’t read that PDF: '+err.message); }
 });
 function fileB64(f){ return new Promise(function(res,rej){ var r=new FileReader(); r.onload=function(){ res(String(r.result).split(',')[1]); }; r.onerror=rej; r.readAsDataURL(f); }); }
 
@@ -342,7 +379,12 @@ $('photoInput').addEventListener('change', async function(e){
   var files=[].slice.call(e.target.files); e.target.value='';
   for (var i=0;i<files.length;i++){ var f=files[i];
     try{
-      if(f.type.indexOf('video/')===0){
+      if(f.type==='application/pdf'){
+        var est2=null; try{ est2=await estimateFromPdf(f); }catch(x){}
+        if(est2) applyEstimate(est2, f.name);
+        else if(!survey){ survey={kind:'pdf',name:f.name,b64:await fileB64(f)}; $('surveyName').textContent=f.name; }
+        else setStatus('err', f.name+' isn’t an Estimate PDF, and a survey is already added.');
+      } else if(f.type.indexOf('video/')===0){
         setStatus('busy','Pulling still frames from the video…');
         var frames = await extractFrames(f, Math.max(1, Math.min(12, MAX_PICS - photos.length)));
         if(!frames.length) setStatus('err','Couldn’t read that video on this device — add photos instead.');
@@ -494,12 +536,14 @@ function stopLive(){
 async function readJob(){
   if (recWant) { recWant=false; try{rec.stop()}catch(e){} }
   var text=$('transcript').value.trim();
-  if(!text && !photos.length && !survey){ setStatus('err','Narrate the walk-through, paste a transcript, or add the survey and pictures first.'); return; }
+  if(!text && !photos.length && !survey && !job.est){ setStatus('err','Narrate or record the walk-through, pull in the Estimate, or add the survey and pictures first.'); return; }
   var heard = G.parseScript(text);
   // keep anything the estimator typed on the summary screen
   var v = {}, src = {};
   Object.keys(job.v).forEach(function(k){ if(job.src[k]==='typed'){ v[k]=job.v[k]; src[k]='typed'; } });
   Object.keys(heard.v).forEach(function(k){ if(src[k]!=='typed'){ v[k]=heard.v[k]; src[k]=heard.src[k]; } });
+  // the Estimate fills what the narration didn't say
+  Object.keys(job.est||{}).forEach(function(k){ if(isBlank(v[k])){ v[k]=job.est[k]; src[k]='estimate'; } });
   if(isBlank(v.wireMethod)){ v.wireMethod=G.defaultMethod(v); src.wireMethod='rule'; }
   if(isBlank(v.wireMat)){ v.wireMat='AL'; src.wireMat='rule'; }
   job.v=v; job.src=src; job.aiFlags=[]; job.confirmed=false; $('packageCard').style.display='none';
@@ -512,7 +556,7 @@ async function readJob(){
       catch(err){ setStatus('err','AI read failed ('+(err&&err.message||'network')+'). The summary below is from the narration only.'); }
       $('readBtn').disabled=false;
     }
-  } else if (!key && (photos.length || survey)) setStatus('info','No AI key — the summary is from the narration only. Add a key under AI setup to read the survey and pictures.');
+  } else if (!key && (photos.length || survey)) { setStatus('err',(photos.length?photos.length+' picture'+(photos.length>1?'s':''):'')+(photos.length&&survey?' and ':'')+(survey?'the survey':'')+' weren’t read — reading pictures and documents needs the AI key (⚙ AI setup at the top). The summary below is from '+[text?'the narration':'', job.est?'the Estimate':''].filter(Boolean).join(' and ')+(text||job.est?'':'nothing yet')+'.'); $('setBlock').open=true; }
   else setStatus(null);
   saveJob(); renderSummary();
   $('summaryCard').scrollIntoView({behavior:'smooth',block:'start'});
@@ -521,7 +565,10 @@ async function readJob(){
 function aiPrompt(){
   var lines = G.FIELDS.map(function(f){ return '- '+f.key+' ('+f.label+')'+(f.options?': one of '+f.options.filter(Boolean).join(' | '):(f.type==='num'?': number':'')); });
   return "You read a standby-generator site visit for Always On Generators (Florida). Inputs: the estimator's narrated walk-through (keyed to a script), "+
-  "what a local parser already heard, the site survey, and still pictures (panels with covers off, panel schedules, nameplates of air handlers / condensers / big loads).\n"+
+  "what a local parser already heard, the site survey, and still pictures: panels with covers off, panel schedules, nameplates of air handlers / condensers / big loads, "+
+  "and often photos or screenshots of paperwork — the company's handwritten or printed estimate / intake sheet (customer, address, HOA, sq ft, flood zone, parcel / municipality, generator brand and kW, "+
+  "placement, electric run feet and type, wire AL/CU, number of panels and transfer switches, switch type and amps, grounding update, load shed and circuits, pad / stand height, fuel, tank size, gas appliances, fuel run feet), "+
+  "the hub's Property Lookup screen (parcel, jurisdiction / city or county, zoning, flood zone, lot lines, sq ft), and contracts. Read every one of them.\n"+
   "Return STRICT JSON only: {\"fields\":{key:value}, \"flags\":[string]}.\n"+
   "Only include a field you can actually read or hear. Never guess a measurement. Use these keys:\n"+lines.join('\n')+"\n"+
   "ahu1..ahu4: write like \"3 ton / 8 kW\" from condenser tonnage and air-handler strip-heat nameplates. sqft, floodZone, bfe, propLineFt, easement: from the survey. "+
@@ -554,7 +601,7 @@ function parseJSON(t){ if(!t) return null; var s=t.trim().replace(/^```(?:json)?
   try{return JSON.parse(s);}catch(e){} var a=s.indexOf('{'),b=s.lastIndexOf('}'); if(a>=0&&b>a){ try{return JSON.parse(s.slice(a,b+1));}catch(e){} } return null; }
 
 /* ---------- summary screen ---------- */
-function srcLabel(s){ return {heard:'heard',ai:'AI read',rule:'rule',typed:'typed'}[s]||''; }
+function srcLabel(s){ return {heard:'heard',ai:'AI read',rule:'rule',typed:'typed',estimate:'estimate'}[s]||''; }
 function renderSummary(){
   $('summaryCard').style.display='';
   var groups={}, order=[];
@@ -599,6 +646,7 @@ function isBlank(x){ return x===undefined||x===null||String(x).trim()===''; }
 function summaryFlags(){
   var out=[], v=job.v;
   G.REQUIRED.forEach(function(k){ if(isBlank(v[k])){ var f=G.FIELDS.filter(function(x){return x.key===k;})[0]; out.push({cls:'bad',t:'Missing: '+f.label}); } });
+  if((photos.length||survey) && !getKey()) out.push({cls:'bad',t:'Pictures and the survey aren’t read without an AI key — add it under ⚙ AI setup, then tap ✨ Read again.'});
   var ai=Object.keys(job.src).filter(function(k){return job.src[k]==='ai';});
   if(ai.length) out.push({cls:'ai',t:ai.length+' value'+(ai.length>1?'s were':' was')+' read by AI from the survey or pictures — check the blue rows.'});
   job.aiFlags.forEach(function(s){ out.push({cls:'ai',t:s}); });
