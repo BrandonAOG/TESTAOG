@@ -528,3 +528,33 @@ test('load calc: GenPack makes the managed and the unmanaged load calc PDFs and 
   const pages = await page.evaluate(async b => (await PDFLib.PDFDocument.load(new Uint8Array(b))).getPageCount(), [...buf]);
   expect(pages).toBeGreaterThanOrEqual(1 + info.out[0].pages + info.out[1].pages);
 });
+
+test('GPS address: lists the nearest houses, fills only the one the estimator picks, and flags a different address', async ({ page, context }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await context.grantPermissions(['geolocation']);
+  await context.setGeolocation({ latitude: 26.14200, longitude: -81.79500, accuracy: 9 });
+  const feat = (num, street, lat, lng) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [lng, lat] },
+    properties: { name: num + ' ' + street, full_address: num + ' ' + street + ', Naples, Florida 34102', context: { address: { address_number: num, street_name: street }, place: { name: 'Naples' } } } });
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await page.route(/api\.mapbox\.com\/search\/geocode\/v6\/reverse/, r => r.fulfill({ status: 200, contentType: 'application/json',
+    body: JSON.stringify({ features: [feat('1238', 'Example Lane', 26.14211, -81.79500), feat('1234', 'Example Lane', 26.14203, -81.79501), feat('1230', 'Example Lane', 26.14260, -81.79500)] }) }));   // after open(): it blocks address lookups
+  await page.evaluate(() => { try { localStorage.removeItem('aog_genpack_job_v1'); } catch (e) {} });
+  await page.reload(); await page.waitForTimeout(400);
+  await page.click('#gpsBtn');
+  const opts = page.locator('#gpsBox .opt');
+  await expect(opts).toHaveCount(3);
+  await expect(opts.nth(0)).toContainText('1234 Example Lane, Naples');      // nearest first, not the first one Mapbox sent
+  await expect(opts.nth(0)).toContainText('3 m away');
+  await expect(page.locator('#gpsBox')).toContainText('Two houses are about the same distance');   // 3 m vs 17 m
+  expect(await page.evaluate(() => job.gps)).toBeNull();                       // nothing filled until a tap
+  await opts.nth(0).click();
+  await expect(page.locator('#gpsName')).toContainText('1234 Example Lane, Naples · verified on site');
+  // narration with no address → the verified one fills it
+  await page.fill('#transcript', 'Customer is Smith. Generator 26 kW natural gas.');
+  await page.click('#readBtn');
+  await expect(page.locator('[data-k="address"]')).toHaveValue('1234 Example Lane, Naples');
+  // a different address said on the walk-through is flagged, not silently replaced
+  await page.fill('#transcript', 'Customer is Smith. Address 1238 Example Lane, Naples. Generator 26 kW natural gas.');
+  await page.click('#readBtn');
+  await expect(page.locator('#flagList')).toContainText('you verified “1234 Example Lane, Naples”');
+});
