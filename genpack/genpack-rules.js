@@ -617,6 +617,28 @@
   }
   function easement(v) { var e = String(v.easement || '').toLowerCase(); return e && !/^(none|no)\b/.test(e); }
 
+  /* The house's gas appliances come from two places on the summary: the Gas section's "Existing gas
+     appliances" list and the Loads answers (Range / Ovens / Dryer / Water heater: gas). Either one counts,
+     so a gas water heater said under Loads still goes into gas sizing, and one on the gas list is a gas
+     (not electric) load in the load calc. */
+  function gasApplianceList(v) {
+    var t = String(v.existingAppliances || '').toLowerCase(), add = [];
+    if (v.range === 'gas' && !/\brange\b|cooktop/.test(t)) add.push('range');
+    if (v.ovens === 'gas' && !/oven/.test(t)) add.push('wall oven');
+    if (v.waterHeater === 'gas' && !/water heater|tankless/.test(t)) add.push('water heater');
+    if (v.dryer === 'gas' && !/dryer/.test(t)) add.push('dryer');
+    return [v.existingAppliances].concat(add).filter(function (x) { return x && String(x).trim(); }).join(', ');
+  }
+  function syncAppliances(v, src) {
+    var t = String(v.existingAppliances || '').toLowerCase();
+    function set(k, val) { if (v[k] == null || String(v[k]).trim() === '') { v[k] = val; if (src) src[k] = 'rule'; } }
+    if (/\brange\b|cooktop/.test(t)) set('range', 'gas');
+    if (/wall oven/.test(t)) set('ovens', 'gas');
+    if (/water heater|tankless/.test(t)) set('waterHeater', 'gas');
+    if (/dryer/.test(t)) set('dryer', 'gas');
+    return v;
+  }
+
   // NG meter capacity (row 116) — Draft in the sheet, so this is shown as information only.
   function applianceBtu(list, poolBackedUp) {
     var S = need(), t = String(list || '').toLowerCase(), out = [];
@@ -640,7 +662,7 @@
     if (!v.fuel) return { legs: [], load: null };
     var S = need(), btu = fullLoadBtu(v), lp = v.fuel === 'lp', legs = [];
     var tee = /tee/.test(v.tieIn || '') || v.teeHouse === 'yes';
-    var apps = tee ? applianceBtu(v.existingAppliances, /backed/.test(String(v.existingAppliances || '') + ' ' + (v.notes || ''))) : [];
+    var apps = tee ? applianceBtu(gasApplianceList(v), /backed/.test(String(v.existingAppliances || '') + ' ' + (v.notes || ''))) : [];
     var total = (btu || 0) + apps.reduce(function (s, a) { return s + a.btu; }, 0);
     var k = total / 1000;          // LP tables in 1,000 Btu/hr; NG in cfh (1,000 Btu per cubic foot)
     function cols(row, pairs) { return pairs.filter(function (p) { return p[1] in row; }); }
@@ -1088,7 +1110,7 @@
     if (+v.gasPolyFt) C('Gas piping length', 'U.G.');
     if (+v.gasRigidFt) C('Gas piping length', 'A.G.');
     if (+v.gasCsstFt) C('Gas piping length', 'Attic');
-    var apps = String(v.existingAppliances || '').toLowerCase(), conn = [];
+    var apps = gasApplianceList(v).toLowerCase(), conn = [];
     [['range', 'Range'], ['cooktop', 'Cooktop'], ['oven', 'Oven'], ['water heater', 'Water Heater'], ['dryer', 'Dryer'], ['fireplace', 'Fireplace'], ['grill', 'Grill'], ['pool heater', 'Pool Heater']].forEach(function (a) { if (apps.indexOf(a[0]) >= 0) conn.push(a[1]); });
     if (v.fuel) {
       C('Any other gas connections', conn.length ? 'YES' : 'NO');
@@ -1282,6 +1304,7 @@
   }
 
   global.GenPack = {
+    gasApplianceList: gasApplianceList, syncAppliances: syncAppliances,
     SRC: SRC, FIELDS: FIELDS, REQUIRED: REQUIRED,
     useSheet: useSheet, sheetInfo: sheetInfo, estimateToFields: estimateToFields,
     wordsToDigits: wordsToDigits, parseScript: parseScript, defaultMethod: defaultMethod,

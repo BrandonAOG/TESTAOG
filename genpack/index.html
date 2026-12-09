@@ -662,6 +662,7 @@ async function readJob(){
     }
   } else if (!key && (photos.length || survey)) { setStatus('err',(photos.length?photos.length+' picture'+(photos.length>1?'s':''):'')+(photos.length&&survey?' and ':'')+(survey?'the survey':'')+' weren’t read — reading pictures and documents needs the AI key (⚙ AI setup at the top). The summary below is from '+[text?'the narration':'', job.est?'the Estimate':''].filter(Boolean).join(' and ')+(text||job.est?'':'nothing yet')+'.'); $('setBlock').open=true; }
   else setStatus(null);
+  G.syncAppliances(job.v, job.src);   // a gas appliance on the Gas list is a gas load in the load calc
   saveJob(); renderSummary();
   $('summaryCard').scrollIntoView({behavior:'smooth',block:'start'});
 }
@@ -838,7 +839,7 @@ function renderGas(){
   var route=[v.gasPolyFt?v.gasPolyFt+' ft underground poly':'', v.gasRigidFt?v.gasRigidFt+' ft rigid':'', v.gasCsstFt?v.gasCsstFt+' ft CSST attic':''].filter(Boolean).join(' · ');
   var legs=(g.legs||[]).map(function(l){ return esc(l.leg)+': <b>'+esc(l.size||'?')+'</b>'+(l.note?' <small style="color:var(--text2)">'+esc(l.note)+'</small>':''); }).join('<br>');
   var meter='';
-  if(v.fuel==='ng' && v.ngMeterCfh){ var cfh=Math.round((g.gen||0)/1000)+G.applianceBtu(v.existingAppliances,false).reduce(function(s,a){return s+a.btu/1000;},0); meter=esc(cfh+' cfh needed vs '+v.ngMeterCfh+' cfh meter'+(cfh>v.ngMeterCfh?' — OVER: request a meter upgrade':''))+' <small style="color:var(--text2)">(Code checks row 116 is still Draft)</small>'; }
+  if(v.fuel==='ng' && v.ngMeterCfh){ var cfh=Math.round((g.gen||0)/1000)+G.applianceBtu(G.gasApplianceList(v),false).reduce(function(s,a){return s+a.btu/1000;},0); meter=esc(cfh+' cfh needed vs '+v.ngMeterCfh+' cfh meter'+(cfh>v.ngMeterCfh?' — OVER: request a meter upgrade':''))+' <small style="color:var(--text2)">(Code checks row 116 is still Draft)</small>'; }
   $('gasOut').innerHTML = kv([
     ['Gas isometric', iso.name?'<span class="mono">'+esc(iso.name)+'</span>':badge('pick')+esc(iso.notes.join(' '))],
     ['Route', esc(route||'—')+(v.gasNineties?' · '+esc(v.gasNineties)+' nineties':'')],
@@ -948,6 +949,11 @@ function runLoadCalc(){
         var t=function(id){ var e=d.getElementById(id); return e?(e.textContent||'').trim():''; };
         var read=function(){ return { gen:t('s_gen'), dem:t('s_dem'), amps:t('s_amps'), svc:t('s_svc'), neut:t('s_neut'), feed:t('s_feed'), nwire:t('s_nwire'), egc:t('s_egc'), gec:t('s_gec') }; };
         pkg.lc=read(); pkg.lc.missed=missed.length;
+        var num=function(id){ var e=d.getElementById(id); return e?(+e.value||0):0; }, chk=function(id){ var e=d.getElementById(id); return !!(e&&e.checked); };
+        var row=function(name, qty, va, gas){ return qty ? (qty>1?qty+'× ':'')+name+' '+(gas?'gas':va.toLocaleString()+' VA') : ''; };
+        pkg.lc.std=[ row('Water heater', d.getElementById('qty_wh')?num('qty_wh'):1, num('va_wh'), chk('gas_wh')),
+                     row('Range', num('qty_range_1'), num('va_range_1'), chk('gas_range_1')),
+                     row('Dryer', d.getElementById('qty_dry1')?num('qty_dry1'):1, num('va_dry1'), chk('gas_dry1')) ].filter(Boolean);
         // Is anything load-managed? Then there are two sheets: as filled (managed) and everything back on (unmanaged).
         var mgd=[].slice.call(d.querySelectorAll('input[type=checkbox][id^="mgd_"],input[type=checkbox][id^="xmgd_"]')).filter(function(c){ return c.checked; });
         pkg.lc.managed=mgd.length>0; pkg.lcU=null; pkg.lcPdf=[];
@@ -1001,6 +1007,10 @@ function renderLC(){
   if(warn) h+= dflt.length ? '<div class="hint">Contract is '+esc(v.genKw)+' kW vs. '+esc(lc.gen)+' on defaults — recheck once the real loads are in.</div>'
                            : '<div class="err">Contract generator is '+esc(v.genKw)+' kW but the load calc minimum is '+esc(lc.gen)+'. Check the managed loads or the contract.</div>';
   if(minKw && isBlank(v.genKw)) h+='<div class="gate" style="margin-top:10px">No generator size on the contract yet — the load calc says <b>'+esc(lc.gen)+'</b> minimum.</div>';
+  if(lc.std && lc.std.length){
+    var told=[v.waterHeater?'water heater':'', v.range?'range':'', v.dryer?'dryer':''].filter(Boolean), guess=['water heater','range','dryer'].filter(function(x){ return told.indexOf(x)<0; });
+    h+='<div class="hint"><b>Standard house loads in the calc:</b> '+esc(lc.std.join(' · '))+(guess.length?' — <span style="color:#F59E0B">'+esc(guess.join(', '))+' not said on the walk-through, so the calculator\'s default (electric) was used. Set gas or electric on the summary.</span>':'')+'</div>';
+  }
   var L=job.loads||[];
   h+= L.length ? '<div class="hint"><b>'+L.length+' load'+(L.length>1?'s':'')+' from panel schedules / nameplates went in:</b> '+esc(L.map(function(x){ return (x.qty>1?x.qty+'× ':'')+(x.name||x.type)+(x.gas?' (gas)':x.va?' '+Math.round(x.va).toLocaleString()+' VA':'')+(x.managed?' (managed)':''); }).join(' · '))+'</div>'
                : '<div class="hint">No panel-schedule or nameplate loads were read — the calculator used its standard house loads. Snap the panel schedule and big-load nameplates and run Read again to fill them in.</div>';

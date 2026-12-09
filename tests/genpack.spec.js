@@ -131,6 +131,21 @@ test.describe('rules (no browser)', () => {
     expect(single.flags.join(' ')).toMatch(/marked Current/);
   });
 
+  test('gas appliances: the Loads answers and the Gas list feed each other (water heater, range, dryer)', () => {
+    const G = rules();
+    expect(G.gasApplianceList({ waterHeater: 'gas', range: 'gas', existingAppliances: 'dryer' })).toBe('dryer, range, water heater');
+    expect(G.gasApplianceList({ waterHeater: 'electric', range: 'electric' })).toBe('');
+    const names = G.applianceBtu(G.gasApplianceList({ waterHeater: 'gas', range: 'gas' }), false).map(a => a.name.toLowerCase());
+    expect(names.some(n => n.startsWith('range'))).toBe(true);
+    expect(names.some(n => n.startsWith('water heater'))).toBe(true);
+    const v = G.syncAppliances({ existingAppliances: 'range, tankless water heater, dryer', dryer: 'electric' }, {});
+    expect([v.range, v.waterHeater, v.dryer]).toEqual(['gas', 'gas', 'electric']);   // what was said on the walk-through stays
+    // the load calc gets them as gas, so they aren't counted as 8,500 / 4,500 VA electric
+    const ops = G.opsLoadCalc(v, []);
+    expect(ops.find(o => o.id === 'gas_range_1').check).toBe(true);
+    expect(ops.find(o => o.id === 'gas_wh').check).toBe(true);
+  });
+
   test('riser layouts rank against what was heard; file names match the packs', () => {
     const G = rules(); const idx = JSON.parse(read('risers/index.json'));
     expect(idx.count).toBe(1326);
@@ -504,6 +519,7 @@ test('load calc: loads read off panel schedules and nameplates land in the Load 
   expect(await page.evaluate(() => job.loads.length)).toBe(7);
   await confirmJob(page);
   await expect(page.locator('#lcOut')).toContainText('7 loads from panel schedules');
+  await expect(page.locator('#lcOut')).toContainText('Standard house loads in the calc: Water heater 4,500 VA');
   await expect(page.locator('#lcOut')).toContainText('Sauna heater 6,000 VA (managed)');
   await page.evaluate(() => { window.AOGConfirm = () => Promise.resolve(true); });
   await Promise.all([page.waitForURL(/\/load-calcs\//), page.evaluate(() => sendTo('load-calcs'))]);
