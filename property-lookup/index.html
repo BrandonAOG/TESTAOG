@@ -28147,7 +28147,7 @@ async function _runLookupInner(lat,lng,searchCtx){
     : `<div class="freshline"><span class="badge live">● LIVE</span> queried in real time</div>`;
   html += fieldRow('County', countyName?esc(titleCase(countyName))+' County':'<span class="muted">— see appraiser link —</span>','big');
   html += fieldRow('Municipality', cityName?esc(titleCase(cityName))
-                    :'<span class="muted">Unincorporated (no city)</span>');
+                    :(countyName?esc(titleCase(countyName))+' County <span class="muted">(unincorporated)</span>':'<span class="muted">Unincorporated (no city)</span>'));
   /* The place polygon was a CDP, so it's NOT the municipality — but it is how the county, the HOA
      and the utility all refer to the area, and it's what the customer will say on the phone. Show
      it on its own row: the "Community" label already distinguishes it from "Municipality" above,
@@ -33314,7 +33314,8 @@ function buildBreadcrumb(county, city, meta){
   const addr = meta && meta.addr ? _shortAddr(meta.addr) : null;
   const parts = ['<span class="bc">Florida</span>'];
   if(county) parts.push('<span class="bc">'+esc(titleCase(county))+' County</span>');
-  parts.push('<span class="bc">'+(city?esc(titleCase(city)):'Unincorporated')+'</span>');
+  // Unincorporated land: the county IS the jurisdiction, and it's already the crumb before this one.
+  if(city || !county) parts.push('<span class="bc">'+(city?esc(titleCase(city)):'Unincorporated')+'</span>');
   if(addr) parts.push('<span class="bc cur">'+esc(addr)+'</span>');
   return '<div class="breadcrumb">'+parts.join('<span class="sep">\u203a</span>')+'</div>';
 }
@@ -33325,7 +33326,8 @@ function buildSummaryStrip(ed, meta){
   const chip=(label,val,cls)=> val ? '<span class="chip '+(cls||'')+'" data-k="'+label.toLowerCase()+'"><b>'+label+'</b> '+esc(String(val))+'</span>' : '';
   let chips='';
   if(ed.county) chips+=chip('County', ed.county+' County');
-  chips+=chip('Juris', ed.municipality || 'Unincorporated');
+  // Unincorporated land is governed by the county, so the Juris chip names it ("Collier County").
+  chips+=chip('Juris', ed.municipality || (ed.county ? ed.county+' County' : 'Unincorporated'));
   if(ed.zoning) chips+=chip('Zoning', ed.zoning);
   if(ed.floodZone) chips+=chip('Flood', ed.floodZone, /^(a|v|ae|ve|ao|ah)\b/i.test(String(ed.floodZone))?'warn':'good');
   if(ed.windVult) chips+=chip('Wind', ed.windVult+' mph', (+ed.windVult>=140)?'warn':'');
