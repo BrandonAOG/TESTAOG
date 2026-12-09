@@ -459,3 +459,72 @@ test('AI read: a retired saved model is swapped for the current default and the 
   expect(await page.evaluate(() => localStorage.getItem('aog_anthropic_model'))).toBe('claude-sonnet-5-5');
   await expect(page.locator('#flagList')).toContainText('switched to claude-sonnet-5-5');
 });
+
+test('load calc: loads read off panel schedules and nameplates land in the Load Calc rows', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await page.addInitScript(() => { try { localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); localStorage.setItem('aog_anthropic_model', 'claude-sonnet-5-5'); } catch (e) {} window.AOGConfirm = () => Promise.resolve(true); });
+  const loads = [
+    { type: 'well', name: 'Well pump', va: 2400, volts: 240, qty: 1 },
+    { type: 'wh', name: 'Water heater', va: 4500, volts: 240, qty: 1 },
+    { type: 'cooktop', name: 'Gas cooktop', gas: true, qty: 1 },
+    { type: 'oven', name: 'Wall oven', va: 5000, qty: 2 },
+    { type: 'dryer', name: 'Dryer', gas: true },
+    { type: 'pool_pump', name: 'Pool pump', hp: '1.5' },
+    { type: 'other', name: 'Sauna heater', va: 6000, volts: 240, qty: 1, managed: true },
+    { type: 'bogus', name: 'ignored' },
+  ];
+  await page.route(/api\.anthropic\.com\/v1\/messages/, r => r.fulfill({ status: 200, contentType: 'application/json',
+    body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ fields: {}, loads, flags: [] }) }] }) }));
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  expect(await page.evaluate(() => job.loads.length)).toBe(7);
+  await confirmJob(page);
+  await expect(page.locator('#lcOut')).toContainText('7 loads from panel schedules');
+  await expect(page.locator('#lcOut')).toContainText('Sauna heater 6,000 VA (managed)');
+  await page.evaluate(() => { window.AOGConfirm = () => Promise.resolve(true); });
+  await Promise.all([page.waitForURL(/\/load-calcs\//), page.evaluate(() => sendTo('load-calcs'))]);
+  await page.waitForTimeout(1600);
+  const filled = await page.evaluate(() => window.__genpackFilled);
+  expect(filled.missed, await page.locator('#genpack-fill-banner').innerText()).toBe(0);
+  await expect(page.locator('#va_well')).toHaveValue('2400');
+  await expect(page.locator('#va_wh')).toHaveValue('4500');
+  expect(await page.evaluate(() => +document.getElementById('qty_range_1').value || 0)).toBe(0);   // the calc shows a zero qty blank
+  await expect(page.locator('#gas_cooktop_1')).toBeChecked();
+  await expect(page.locator('#qty_oven_1')).toHaveValue('2');
+  await expect(page.locator('#gas_dry1')).toBeChecked();
+  await expect(page.locator('#has_pool')).toBeChecked();
+  expect(await page.evaluate(() => document.getElementById('ppva_1').selectedOptions[0].text)).toMatch(/^1\.5 HP/);
+  const n = await page.evaluate(() => extraApplCount);
+  await expect(page.locator('#xname_' + n)).toHaveValue('Sauna heater');
+  await expect(page.locator('#xva_' + n)).toHaveValue('6000');
+  await expect(page.locator('#xmgd_' + n)).toBeChecked();
+});
+
+test('load calc: GenPack makes the managed and the unmanaged load calc PDFs and puts both in the package', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await page.addInitScript(() => { try { localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); } catch (e) {} });
+  const loads = [{ type: 'other', name: 'Sauna heater', va: 6000, volts: 240, qty: 1, managed: true }, { type: 'pool_pump', name: 'Pool pump', hp: '1.5', managed: true }];
+  await page.route(/api\.anthropic\.com\/v1\/messages/, r => r.fulfill({ status: 200, contentType: 'application/json',
+    body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ fields: { sqft: 3200, ahu1: '4 ton / 10 kW' }, loads, flags: [] }) }] }) }));
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  await confirmJob(page);
+  await expect(page.locator('#lcPdfOut button')).toHaveCount(2, { timeout: 30000 });
+  await expect(page.locator('#lcPdfOut')).toContainText('Managed load calc PDF');
+  await expect(page.locator('#lcPdfOut')).toContainText('Unmanaged load calc PDF');
+  await expect(page.locator('#lcOut')).toContainText('Unmanaged (everything on)');
+  const info = await page.evaluate(async () => {
+    const out = [];
+    for (const f of pkg.lcPdf) { const d = await PDFLib.PDFDocument.load(f.bytes.slice(0)); out.push({ name: f.name, managed: f.managed, pages: d.getPageCount() }); }
+    const u = +(/(\d+)/.exec(pkg.lcU.dem.replace(/,/g, '')) || [])[1], m = +(/(\d+)/.exec(pkg.lc.dem.replace(/,/g, '')) || [])[1];
+    return { out, more: u > m };
+  });
+  expect(info.out.map(x => x.managed)).toEqual([true, false]);
+  expect(info.out[0].name).toMatch(/^Managed-/); expect(info.out[1].name).toMatch(/^Unmanaged-/);
+  expect(info.out.every(x => x.pages >= 1)).toBe(true);
+  expect(info.more).toBe(true);   // turning the managed loads back on raises the demand
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => downloadPackage())]);
+  const fs = require('fs'); const buf = fs.readFileSync(await dl.path());
+  const pages = await page.evaluate(async b => (await PDFLib.PDFDocument.load(new Uint8Array(b))).getPageCount(), [...buf]);
+  expect(pages).toBeGreaterThanOrEqual(1 + info.out[0].pages + info.out[1].pages);
+});

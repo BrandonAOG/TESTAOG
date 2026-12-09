@@ -305,7 +305,7 @@ function saveKey(){ try{ localStorage.setItem(K_KEY,$('apiKey').value.trim()); l
 
 /* ---------- job state (device only; pictures stay in memory) ---------- */
 var JOB_KEY = 'aog_genpack_job_v1';
-var job = { v:{}, src:{}, transcript:'', confirmed:false, layout:'', grounding:'Rods', kwDrawing:'', aiFlags:[] };
+var job = { v:{}, src:{}, transcript:'', confirmed:false, layout:'', grounding:'Rods', kwDrawing:'', aiFlags:[], loads:[] };
 var photos = [], survey = null;
 function saveJob(){ try{ job.transcript=$('transcript').value; localStorage.setItem(JOB_KEY, JSON.stringify(job)); }catch(e){} }
 function loadJob(){
@@ -320,7 +320,7 @@ function newJob(){
   confirmBox('Start a new GenPack job? This clears the narration, pictures and summary on this device.','↺ NEW JOB','New Job').then(function(ok){
     if(!ok) return;
     try{ localStorage.removeItem(JOB_KEY); }catch(e){}
-    job = { v:{}, src:{}, transcript:'', confirmed:false, layout:'', grounding:'Rods', kwDrawing:'', aiFlags:[] };
+    job = { v:{}, src:{}, transcript:'', confirmed:false, layout:'', grounding:'Rods', kwDrawing:'', aiFlags:[], loads:[] };
     photos=[]; survey=null; renderPhotos(); $('surveyName').textContent='No survey yet'; $('estName').textContent='Not pulled in yet'; $('transcript').value='';
     $('summaryCard').style.display='none'; $('packageCard').style.display='none'; setStatus(null);
     window.scrollTo({top:0,behavior:'smooth'});
@@ -571,7 +571,13 @@ function aiPrompt(){
   "and often photos or screenshots of paperwork — the company's handwritten or printed estimate / intake sheet (customer, address, HOA, sq ft, flood zone, parcel / municipality, generator brand and kW, "+
   "placement, electric run feet and type, wire AL/CU, number of panels and transfer switches, switch type and amps, grounding update, load shed and circuits, pad / stand height, fuel, tank size, gas appliances, fuel run feet), "+
   "the hub's Property Lookup screen (parcel, jurisdiction / city or county, zoning, flood zone, lot lines, sq ft), and contracts. Read every one of them.\n"+
-  "Return STRICT JSON only: {\"fields\":{key:value}, \"flags\":[string]}.\n"+
+  "Return STRICT JSON only: {\"fields\":{key:value}, \"loads\":[load], \"flags\":[string]}.\n"+
+  "loads = every load you can read off a panel schedule, breaker label or nameplate, for the hub's NEC load calc: "+
+  "{\"type\": one of "+G.LOAD_TYPES.join(' | ')+", \"name\": short label as written, \"va\": nameplate VA (or volts x amps; breaker size x volts x 0.8 only if nothing better — say so in flags), "+
+  "\"volts\": 120 or 240, \"qty\": number, \"gas\": true|false, \"managed\": true if on a load-shed module, \"hp\": motor HP for pool pumps}. "+
+  "Codes: wh water heater, ref refrigerator, frz freezer, dw dishwasher, disp disposal, rh range hood, mw microwave, ice ice maker, mini mini-split, comp compressor, car EV charger, golf golf cart, wine wine cooler, "+
+  "jac jacuzzi tub, shut hurricane shutters, soft water softener, sept septic, irr irrigation, well well pump, fpump fountain pump, elev elevator, gdo garage door, dehum dehumidifier, lift boat lift, htub hot tub, gate gate, cvac central vac, land landscape lighting; "+
+  "anything else with a rating → other. Do NOT list AC / air handlers here (use ahu1..ahu4) and leave out lighting/receptacle circuits.\n"+
   "Only include a field you can actually read or hear. Never guess a measurement. Use these keys:\n"+lines.join('\n')+"\n"+
   "ahu1..ahu4: write like \"3 ton / 8 kW\" from condenser tonnage and air-handler strip-heat nameplates. sqft, floodZone, bfe, propLineFt, easement: from the survey. "+
   "meterType: from the meter / main breaker picture. In flags, list anything unreadable, anything you are unsure of, and anything that often causes trouble "+
@@ -612,6 +618,7 @@ async function aiReadWith(text, model){
     job.v[k]= f.type==='num' ? (parseFloat(val)||val) : val; job.src[k]='ai';
   });
   (data.flags||[]).forEach(function(s){ if(typeof s==='string') job.aiFlags.push(s); });
+  job.loads=(Array.isArray(data.loads)?data.loads:[]).filter(function(L){ return L && G.LOAD_TYPES.indexOf(L.type)>=0; });
 }
 function parseJSON(t){ if(!t) return null; var s=t.trim().replace(/^```(?:json)?/i,'').replace(/```$/,'').trim();
   try{return JSON.parse(s);}catch(e){} var a=s.indexOf('{'),b=s.lastIndexOf('}'); if(a>=0&&b>a){ try{return JSON.parse(s.slice(a,b+1));}catch(e){} } return null; }
@@ -832,15 +839,51 @@ function runLoadCalc(){
       try{
         var w=fr.contentWindow, d=fr.contentDocument;
         if(!w.AOGFill) throw new Error('fill helper missing');
-        var missed=w.AOGFill.apply(d, G.opsLoadCalc(job.v));
+        var missed=w.AOGFill.apply(d, G.opsLoadCalc(job.v, job.loads));
         if(typeof w.calc==='function') w.calc();
         var t=function(id){ var e=d.getElementById(id); return e?(e.textContent||'').trim():''; };
-        pkg.lc={ gen:t('s_gen'), dem:t('s_dem'), amps:t('s_amps'), svc:t('s_svc'), neut:t('s_neut'), feed:t('s_feed'), nwire:t('s_nwire'), egc:t('s_egc'), gec:t('s_gec'), missed:missed.length };
+        var read=function(){ return { gen:t('s_gen'), dem:t('s_dem'), amps:t('s_amps'), svc:t('s_svc'), neut:t('s_neut'), feed:t('s_feed'), nwire:t('s_nwire'), egc:t('s_egc'), gec:t('s_gec') }; };
+        pkg.lc=read(); pkg.lc.missed=missed.length;
+        // Is anything load-managed? Then there are two sheets: as filled (managed) and everything back on (unmanaged).
+        var mgd=[].slice.call(d.querySelectorAll('input[type=checkbox][id^="mgd_"],input[type=checkbox][id^="xmgd_"]')).filter(function(c){ return c.checked; });
+        pkg.lc.managed=mgd.length>0; pkg.lcU=null; pkg.lcPdf=[];
         renderLC();
+        lcPdfs(w, d, mgd, read);
       }catch(e){ $('lcOut').innerHTML='<div class="err">Couldn’t run the load calculator here ('+esc(e.message)+'). Use “Load Calc” below to open it filled in.</div>'; }
     }, 500);
   };
   fr.src='../load-calcs/?genpack=preview&t='+Date.now();
+}
+/* The Load Calc's own report as PDFs: the managed sheet (as filled) and the unmanaged sheet (every Managed box off). */
+// Copy the iframe's ArrayBuffer into this page's realm (pdf-lib checks instanceof).
+function lcBytes(r){ return { name:r.name, managed:r.managed, bytes:Uint8Array.from(new Uint8Array(r.bytes)) }; }
+async function lcPdfs(w, d, mgd, read){
+  if(typeof w.aogPdfBytes!=='function'){ $('lcPdfOut').innerHTML='<div class="hint">This Load Calc version can’t hand its PDF to GenPack — use “Open the full Load Calc” and ⎙ PDF.</div>'; return; }
+  $('lcPdfOut').innerHTML='<div class="status"><span class="spin"></span><span>Making the load calc PDF'+(mgd.length?'s (managed and unmanaged)':'')+'…</span></div>';
+  try{
+    if(mgd.length){
+      pkg.lcPdf.push(lcBytes(await w.aogPdfBytes()));
+      mgd.forEach(function(c){ c.checked=false; });
+      if(typeof w.setPoolManaged==='function') w.setPoolManaged(false); else if(typeof w.calc==='function') w.calc();
+      pkg.lcU=read(); renderLC();
+      $('lcPdfOut').innerHTML='<div class="status"><span class="spin"></span><span>Making the unmanaged load calc PDF…</span></div>';
+    }
+    pkg.lcPdf.push(lcBytes(await w.aogPdfBytes()));
+    renderLcPdfs();
+  }catch(e){ $('lcPdfOut').innerHTML='<div class="err">Couldn’t make the load calc PDF here ('+esc(e.message)+'). Use “Open the full Load Calc” and ⎙ PDF.</div>'; }
+}
+function renderLcPdfs(){
+  var P=pkg.lcPdf||[];
+  $('lcPdfOut').innerHTML = P.map(function(f,i){ return '<button class="btn secondary small" style="margin:6px 6px 0 0" onclick="saveLcPdf('+i+')">⎙ '+(f.managed?'Managed':'Unmanaged')+' load calc PDF</button>'; }).join('')+
+    (P.length===1 && !P[0].managed ? '<div class="hint">No loads are marked Managed, so there’s one sheet (unmanaged). Mark the load-shed loads on the summary (Managed loads) or in the Load Calc to get the managed sheet too.</div>' : '')+
+    '<div class="hint">'+(P.length>1?'Both are':'It’s')+' also added to the package PDF.</div>';
+}
+function saveLcPdf(i){
+  var f=pkg.lcPdf[i]; if(!f) return;
+  var blob=new Blob([f.bytes],{type:'application/pdf'}), file=null;
+  try{ file=new File([blob], f.name, {type:'application/pdf'}); }catch(e){}
+  if(file && navigator.canShare && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) && navigator.canShare({files:[file]})){ navigator.share({files:[file], title:'AOG Load Calculation'}).catch(function(){}); return; }
+  var a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=f.name; document.body.appendChild(a); a.click(); a.remove();
 }
 function renderLC(){
   var lc=pkg.lc, v=job.v, minKw=+(/(\d+)\s*KW/i.exec(lc.gen)||[])[1]||0;
@@ -850,10 +893,18 @@ function renderLC(){
   var h='<div class="lcres">'+[['Min. generator',lc.gen],['Demand VA',lc.dem],['Amps',lc.amps],['Service',lc.svc+' A'],['Feeder',lc.feed],['Neutral',lc.nwire],['EGC',lc.egc],['GEC',lc.gec]]
     .map(function(x){ return '<div><span>'+esc(x[0])+'</span><b>'+esc(x[1]||'—')+'</b></div>'; }).join('')+'</div>';
   if(dflt.length) h+='<div class="gate" style="margin-top:10px">Ran on the calculator\'s defaults for: '+esc(dflt.join(', '))+'. Add them on the summary (or read the panel schedules and nameplates with AI) before trusting the minimum.</div>';
+  if(pkg.lcU) h+='<div class="hint" style="margin-top:8px"><b>Managed</b> (load shed on): '+esc(lc.gen)+' · '+esc(lc.dem)+' VA &nbsp;|&nbsp; <b>Unmanaged</b> (everything on): '+esc(pkg.lcU.gen)+' · '+esc(pkg.lcU.dem)+' VA</div>';
   if(warn) h+= dflt.length ? '<div class="hint">Contract is '+esc(v.genKw)+' kW vs. '+esc(lc.gen)+' on defaults — recheck once the real loads are in.</div>'
                            : '<div class="err">Contract generator is '+esc(v.genKw)+' kW but the load calc minimum is '+esc(lc.gen)+'. Check the managed loads or the contract.</div>';
+  if(minKw && isBlank(v.genKw)) h+='<div class="gate" style="margin-top:10px">No generator size on the contract yet — the load calc says <b>'+esc(lc.gen)+'</b> minimum.</div>';
+  var L=job.loads||[];
+  h+= L.length ? '<div class="hint"><b>'+L.length+' load'+(L.length>1?'s':'')+' from panel schedules / nameplates went in:</b> '+esc(L.map(function(x){ return (x.qty>1?x.qty+'× ':'')+(x.name||x.type)+(x.gas?' (gas)':x.va?' '+Math.round(x.va).toLocaleString()+' VA':'')+(x.managed?' (managed)':''); }).join(' · '))+'</div>'
+               : '<div class="hint">No panel-schedule or nameplate loads were read — the calculator used its standard house loads. Snap the panel schedule and big-load nameplates and run Read again to fill them in.</div>';
+  if(lc.missed) h+='<div class="hint">'+lc.missed+' item'+(lc.missed>1?'s':'')+' couldn’t be placed in the calculator — check them when you open it.</div>';
+  h+='<button class="btn" style="margin-top:10px" onclick="sendTo(\'load-calcs\')">🧮 Open the full Load Calc filled in</button>';
   h+='<div class="hint">Default appliance ratings from the calculator unless nameplates were read. Elevators and breaker-based cooking ratings run high — fix them from nameplates in the Load Calc.</div>';
-  $('lcOut').innerHTML=h;
+  $('lcOut').innerHTML=h+'<div id="lcPdfOut"></div>';
+  if(pkg.lcPdf && pkg.lcPdf.length && (!pkg.lc.managed || pkg.lcPdf.length>1)) renderLcPdfs();
 }
 
 /* ---------- send to a hub form ---------- */
@@ -861,7 +912,7 @@ var FORM_KEYS = { 'site-visit':'aog_permitting_info_v1', 'pre-checklist':'aog-au
 var FORM_NAMES = { 'site-visit':'Site Visit', 'pre-checklist':'Pre-Install Checklist', 'gas-install':'Gas Installation', 'elect-install':'Electrical Installation', 'load-calcs':'Load Calculation' };
 function opsFor(target){
   var ctx={layout:job.layout, checks:pkg.checks};
-  return { 'site-visit':G.opsSiteVisit, 'pre-checklist':G.opsPreChecklist, 'gas-install':G.opsGasInstall, 'elect-install':G.opsElectInstall, 'load-calcs':G.opsLoadCalc }[target](job.v, ctx);
+  return { 'site-visit':G.opsSiteVisit, 'pre-checklist':G.opsPreChecklist, 'gas-install':G.opsGasInstall, 'elect-install':G.opsElectInstall, 'load-calcs':function(v){ return G.opsLoadCalc(v, job.loads); } }[target](job.v, ctx);
 }
 function sendTo(target){
   if(!job.confirmed){ setStatus('err','Confirm the summary first.',$('pkgStatus')); return; }
@@ -936,6 +987,8 @@ async function downloadPackage(){
       out.push(cur);
       out.forEach(function(t){ if(y<M+lh){ np(); } page.drawText(t,{x:M,y:y,size:s,font:f}); y-=(i===0?lh+6:lh); });
     });
+    // the load calc sheets (managed, then unmanaged)
+    for(var li=0; li<(pkg.lcPdf||[]).length; li++){ try{ var ld=await P.PDFDocument.load(pkg.lcPdf[li].bytes.slice(0)); (await doc.copyPages(ld, ld.getPageIndices())).forEach(function(p){ doc.addPage(p); }); }catch(e){} }
     // append the riser drawing when the pack is on the hub
     try{ var rb=await riserBytes(); var rd=await P.PDFDocument.load(rb); var pages=await doc.copyPages(rd, rd.getPageIndices()); pages.forEach(function(p){ doc.addPage(p); }); }
     catch(e){ np(); page.drawText(ascii('Riser drawing not attached: '+(job.layout?G.riserFile(job.layout, job.kwDrawing, job.grounding):'no layout')+' - pack not on the hub yet.'),{x:M,y:y,size:size,font:font}); }

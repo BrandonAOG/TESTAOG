@@ -1215,7 +1215,46 @@
     var t = /(\d+(?:\.\d+)?)\s*(?:ton|t\b)/i.exec(s || ''), k = /(\d+(?:\.\d+)?)\s*kw/i.exec(s || '');
     return { tons: t ? +t[1] : null, kw: k ? +k[1] : null };
   }
-  function opsLoadCalc(v) {
+  // Loads read off panel schedules / nameplates (AI) → the Load Calc's own rows.
+  var LC_APPL = ['wh', 'ref', 'frz', 'dw', 'disp', 'rh', 'mw', 'ice', 'mini', 'comp', 'car', 'golf', 'wine', 'jac', 'shut', 'soft', 'sept', 'irr', 'well', 'fpump', 'elev', 'gdo', 'dehum', 'lift', 'htub', 'gate', 'cvac', 'land'];
+  var LOAD_TYPES = LC_APPL.concat(['range', 'cooktop', 'oven', 'dryer', 'pool_pump', 'pool_heater', 'spa_heater', 'other']);
+  function loadOps(loads) {
+    var o = [], cook = { range: 0, cooktop: 0, oven: 0 };
+    (loads || []).forEach(function (L) {
+      if (!L || !L.type) return;
+      var t = String(L.type), va = n(L.va), qty = L.qty == null ? 1 : +L.qty, lbl = (L.name || t) + (va ? ' ' + va + ' VA' : '');
+      if (LC_APPL.indexOf(t) >= 0) {
+        o.push({ id: 'qty_' + t, val: String(qty), label: lbl });
+        if (va) o.push({ id: 'va_' + t, val: String(Math.round(va)), label: lbl });
+        if (L.volts) o.push({ id: 'volt_' + t, val: String(L.volts) === '120' ? '120' : '240', label: lbl });
+        if (t === 'wh') o.push({ id: 'gas_wh', check: !!L.gas, label: 'Water heater gas' });
+        if (L.managed) o.push({ id: 'mgd_' + t, label: lbl + ' managed' });
+      } else if (t === 'range' || t === 'cooktop' || t === 'oven') {
+        cook[t]++;
+        if (t === 'range' && cook.range === 1) {
+          o.push({ id: 'qty_range_1', val: String(qty), label: lbl }); if (va) o.push({ id: 'va_range_1', val: String(Math.round(va)), label: lbl });
+          o.push({ id: 'gas_range_1', check: !!L.gas, label: lbl });
+        } else o.push({ call: 'addCookItem', args: [t, !!L.gas, va ? Math.round(va) : (L.gas ? 0 : 8000), qty], label: lbl });
+      } else if (t === 'dryer') {
+        o.push({ id: 'gas_dry1', check: !!L.gas, label: lbl }); if (va && !L.gas) o.push({ id: 'va_dry1', val: String(Math.round(va)), label: lbl });
+        if (qty !== 1) o.push({ id: 'qty_dry1', val: String(qty), label: lbl });
+      } else if (t === 'pool_pump') {
+        o.push({ id: 'has_pool', check: true, label: 'Pool' });
+        if (L.hp) o.push({ id: 'ppva_1', opt: String(L.hp).replace(/\s*hp$/i, '') + ' HP', label: lbl });
+        if (L.managed) o.push({ id: 'mgd_pp1', label: lbl + ' managed' });
+      } else if (t === 'pool_heater') {
+        o.push({ id: 'has_pool', check: true, label: 'Pool' }); o.push({ id: 'qty_ph35', val: String(Math.min(2, qty || 1)), label: lbl });
+        o.push({ id: 'gas_ph35', check: !!L.gas, label: lbl });
+      } else if (t === 'spa_heater') {
+        o.push({ id: 'has_pool', check: true, label: 'Pool' }); o.push({ id: 'qty_spa', val: String(Math.min(3, qty || 1)), label: lbl });
+        o.push({ id: 'gas_spa', check: !!L.gas, label: lbl });
+      } else if (va) o.push({ extra: { name: L.name || 'Load', va: Math.round(va), volt: String(L.volts) === '120' ? '120' : '240', qty: qty, gas: !!L.gas, managed: !!L.managed }, label: lbl });
+    });
+    // A house with a cooktop and wall oven but no range: the default Range 1 row goes to zero.
+    if (!cook.range && (cook.cooktop || cook.oven)) o.push({ id: 'qty_range_1', val: '0', label: 'No range' });
+    return o;
+  }
+  function opsLoadCalc(v, loads) {
     var o = [];
     function I(id, val) { if (val !== undefined && val !== null && val !== '') o.push({ id: id, val: String(val) }); }
     I('j_co', v.customer); I('j_addr', v.address);
@@ -1239,7 +1278,7 @@
       if (new RegExp('\\b' + p[0]).test(extra)) o.push({ id: p[1], val: '1', label: p[0] });
     });
     if (v.hasPool) o.push({ id: 'has_pool', check: v.hasPool === 'yes' });
-    return o;
+    return o.concat(loadOps(loads));
   }
 
   global.GenPack = {
@@ -1250,6 +1289,6 @@
     codeChecks: codeChecks, areasFor: areasFor, gasLegs: gasLegs, applianceBtu: applianceBtu, isoPick: isoPick, isoList: isoList,
     isoFill: isoFill, riserFill: riserFill, layoutParts: layoutParts, riserRank: riserRank, riserFile: riserFile, riserNotes: riserNotes, templateFor: templateFor, padFor: padFor,
     pickList: pickList, gasPickList: gasPickList, tankCableSize: tankCableSize,
-    opsSiteVisit: opsSiteVisit, opsPreChecklist: opsPreChecklist, opsGasInstall: opsGasInstall, opsElectInstall: opsElectInstall, opsLoadCalc: opsLoadCalc, opsPage2: opsPage2
+    opsSiteVisit: opsSiteVisit, opsPreChecklist: opsPreChecklist, opsGasInstall: opsGasInstall, opsElectInstall: opsElectInstall, opsLoadCalc: opsLoadCalc, loadOps: loadOps, LOAD_TYPES: LOAD_TYPES, opsPage2: opsPage2
   };
 })(typeof window !== 'undefined' ? window : this);

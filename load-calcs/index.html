@@ -4679,10 +4679,8 @@ function aogPdfFileName(){
 
 // Shared tail of both PDF paths: stamp the job into the metadata, then hand the
 // file to the share sheet (phones) or a download (desktop).
-function aogDeliverPdf(pdf, restore){
+function aogStampPdf(pdf){
   var co = (iv('j_co')||'AOG');
-  var fileName = aogPdfFileName();
-  var embedded = false;
   try{
     pdf.setProperties({
       title:   'AOG Load Calculation' + (co && co!=='AOG' ? ' \u2014 ' + co : ''),
@@ -4691,8 +4689,13 @@ function aogDeliverPdf(pdf, restore){
       creator: 'AOG Load Calc',
       keywords: aogPdfPayload()
     });
-    embedded = true;
-  }catch(e){ console.warn('Could not embed job data in PDF:', e); }
+    return true;
+  }catch(e){ console.warn('Could not embed job data in PDF:', e); return false; }
+}
+function aogDeliverPdf(pdf, restore){
+  var co = (iv('j_co')||'AOG');
+  var fileName = aogPdfFileName();
+  var embedded = aogStampPdf(pdf);
 
   var blob = pdf.output('blob');
   var file = new File([blob], fileName, { type:'application/pdf' });
@@ -4721,11 +4724,18 @@ function capturePDF(btn){
   var origText = btn ? btn.textContent : '';
   if(btn){ btn.textContent = '\u2026 RENDERING'; btn.style.opacity = '0.6'; }
   var restore = function(){ if(btn){ btn.textContent = origText; btn.style.opacity = '1'; } };
+  aogRenderPdf(html).then(function(pdf){
+    aogDeliverPdf(pdf, restore);
+  }).catch(function(err){
+    console.warn('Text PDF failed, falling back to image PDF:', err);
+    restore();
+    capturePDFRaster(btn);
+  });
+}
 
-  // Off-screen wrapper keeps the page out of view; the inner sheet is the
-  // 8.5in @ 96dpi (816px) element that gets drawn. jsPDF clones the sheet into
-  // its own hidden container, so the sheet itself must not be the fixed,
-  // off-screen element or the clone would be rendered 10,000px to the left.
+// The text-PDF render on its own (no download), so GenPack can ask for the
+// report as bytes: window.aogPdfBytes() -> {name, bytes, managed}.
+function aogRenderPdf(html){
   var wrap = document.createElement('div');
   wrap.style.cssText = 'position:fixed;left:-10000px;top:0;width:816px;z-index:-1;';
   var sheet = document.createElement('div');
@@ -4742,7 +4752,7 @@ function capturePDF(btn){
   document.body.appendChild(wrap);
   var cleanup = function(){ if(wrap.parentNode) document.body.removeChild(wrap); };
 
-  Promise.all([loadHtml2Canvas(), loadJsPDF()]).then(function(libs){
+  return Promise.all([loadHtml2Canvas(), loadJsPDF()]).then(function(libs){
     var jsPDF = libs[1];
     var pdf = new jsPDF({ orientation:'portrait', unit:'pt', format:'letter', compress:true });
     if(!aogRegisterPdfFonts(pdf)){
@@ -4777,16 +4787,17 @@ function capturePDF(btn){
       while(pdf.getNumberOfPages() > need) pdf.deletePage(pdf.getNumberOfPages());
       return pdf;
     });
-  }).then(function(pdf){
-    cleanup();
-    aogDeliverPdf(pdf, restore);
-  }).catch(function(err){
-    cleanup();
-    console.warn('Text PDF failed, falling back to image PDF:', err);
-    restore();
-    capturePDFRaster(btn);
-  });
+  }).then(function(pdf){ cleanup(); return pdf; }, function(err){ cleanup(); throw err; });
 }
+window.aogPdfBytes = function(){
+  if(typeof calc==='function') calc();
+  var html = aogFitReportHTML();
+  if(html===null) return Promise.reject(new Error('report not ready'));
+  return aogRenderPdf(html).then(function(pdf){
+    aogStampPdf(pdf);
+    return { name: aogPdfFileName(), bytes: pdf.output('arraybuffer'), managed: !!window.AOG_HAS_MANAGED };
+  });
+};
 
 // Fallback: capture the report as a picture PDF (same rendering pipeline as
 // SAVE IMG — no print dialog). Only used if the text PDF above fails.

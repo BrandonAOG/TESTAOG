@@ -157,10 +157,30 @@
     return true;
   }
 
+  // Ops that build rows instead of filling one: {call:'fn', args:[…]} runs one of the page's own
+  // functions (e.g. the Load Calc's addCookItem); {extra:{name,va,volt,qty,gas,managed}} adds a
+  // Load Calc "+ Add Load" row and fills it.
+  function special(doc, op) {
+    var w = doc.defaultView || global;
+    if (op.call) { if (typeof w[op.call] !== 'function') return false; w[op.call].apply(w, op.args || []); return true; }
+    if (op.extra) {
+      if (typeof w.addExtraAppl !== 'function') return false;
+      w.addExtraAppl(); var n = w.extraApplCount, x = op.extra, ok = true;
+      [['xname_', x.name], ['xva_', x.va], ['xqty_', x.qty == null ? 1 : x.qty], ['xvolt_', x.volt]].forEach(function (p) {
+        if (p[1] == null || p[1] === '') return; var el = doc.getElementById(p[0] + n); if (!el) { ok = false; return; } setOne(el, { val: String(p[1]) });
+      });
+      if (x.gas) { var g = doc.getElementById('xgas_' + n); if (g) setOne(g, {}); }
+      if (x.managed) { var m = doc.getElementById('xmgd_' + n); if (m) setOne(m, {}); }
+      return ok;
+    }
+    return null;
+  }
+
   // Apply a list of ops to a document. Returns the ops that could not be placed.
   function apply(doc, ops) {
     var missed = [];
     (ops || []).forEach(function (op) {
+      if (op.call || op.extra) { var r = false; try { r = special(doc, op); } catch (e) {} if (!r) missed.push(op); return; }
       var el = null;
       try { el = locate(doc, op); } catch (e) {}
       if (!el || !setOne(el, op)) missed.push(op);
@@ -169,7 +189,7 @@
   }
 
   function describe(op) {
-    return op.label || [op.scope, op.table, op.row, op.col, op.before, op.after, op.id, op.ph].filter(Boolean).join(' · ');
+    return op.label || (op.extra && op.extra.name) || op.call || [op.scope, op.table, op.row, op.col, op.before, op.after, op.id, op.ph].filter(Boolean).join(' · ');
   }
 
   function banner(job, missed) {
