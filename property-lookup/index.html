@@ -27710,6 +27710,7 @@ async function _runLookupInner(lat,lng,searchCtx){
      Fort Myers sublayer, querying a municipal zoning layer for an unincorporated Lee parcel. */
   let cityName = null;
   window.__communityName = null;
+  window.__cityStyle = null;   // City / Town / Village, from the Census legal status (badge reads City of Naples)
   /* Did the boundary service actually ANSWER? A null cityName has two completely different
      meanings and the code below has to tell them apart: "FDOT answered and this point is in no
      municipality" (a real, correct result) versus "FDOT never replied" (we know nothing). */
@@ -27717,7 +27718,14 @@ async function _runLookupInner(lat,lng,searchCtx){
   if(!city.__err && city.features && city.features.length){
     const _places = city.features.map(f=>f && f.attributes).filter(Boolean);
     const _muni   = _places.find(isIncorporatedPlace);
-    if(_muni){ cityName = _muni.BASENAME || _muni.NAME; }
+    if(_muni){
+      cityName = _muni.BASENAME || _muni.NAME;
+      /* Legal style for display only ("City of Naples", "Village of Estero", "Town of Fort Myers Beach").
+         LSADC 25 city / 43 town / 47 village; else the suffix Census puts on NAME ("Naples city"). */
+      const _ls = String(_muni.LSADC || _muni.LSAD || '').trim();
+      const _sfx = /\s(city|town|village)$/i.exec(String(_muni.NAME || ''));
+      window.__cityStyle = {'25':'City','43':'Town','47':'Village'}[_ls] || (_sfx ? _sfx[1].charAt(0).toUpperCase()+_sfx[1].slice(1).toLowerCase() : null);
+    }
   }
   /* Community name, from the CDP layer's own query. Deliberately AFTER and INDEPENDENT of the
      municipality block: a point can sit inside both an incorporated place and a CDP is not a case
@@ -27830,7 +27838,7 @@ async function _runLookupInner(lat,lng,searchCtx){
   window.__lastCity   = cityName || '';      // so the zoning overlay can prefer the city's own layer
   prefetchCountyFile(countyName);            // SPEED: start downloading+indexing address points now,
                                              // so they're ready the moment the user zooms to label range.
-  if(window.__exportData){ window.__exportData.county=countyName?titleCase(countyName):''; window.__exportData.municipality=cityName?titleCase(cityName):''; window.__exportData.community=window.__communityName?titleCase(window.__communityName):''; }
+  if(window.__exportData){ window.__exportData.county=countyName?titleCase(countyName):''; window.__exportData.municipality=cityName?titleCase(cityName):''; window.__exportData.municipalityLegal=cityName?cityLegalName(cityName):''; window.__exportData.community=window.__communityName?titleCase(window.__communityName):''; }
   const paUrl = countyName ? PA[norm(countyName)] : null;
 
   // Kick off the slower enrichment lookups NOW, in parallel, so they overlap instead of
@@ -28146,7 +28154,7 @@ async function _runLookupInner(lat,lng,searchCtx){
           : '')
     : `<div class="freshline"><span class="badge live">● LIVE</span> queried in real time</div>`;
   html += fieldRow('County', countyName?esc(titleCase(countyName))+' County':'<span class="muted">— see appraiser link —</span>','big');
-  html += fieldRow('Municipality', cityName?esc(titleCase(cityName))
+  html += fieldRow('Municipality', cityName?esc(cityLegalName(cityName))
                     :(countyName?esc(titleCase(countyName))+' County <span class="muted">(unincorporated)</span>':'<span class="muted">Unincorporated (no city)</span>'));
   /* The place polygon was a CDP, so it's NOT the municipality — but it is how the county, the HOA
      and the utility all refer to the area, and it's what the customer will say on the phone. Show
@@ -33309,13 +33317,21 @@ const cut=u.search(/\b(BLK\b|BLOCK\b|LOTS?\b|TRACT\b|TR\s+\d|PB\s+\d|OR\s+\d|SEC
    as before, then post-process: build a breadcrumb + always-visible summary strip, and reorganize
    the cards into category tabs. Decoupled from the renderers (matches by card title), so adding or
    removing a card needs no change here. Print/PDF reveals every tab (see @media print). */
+/* "Naples" -> "City of Naples" when the Census boundary said what it is. A postal (unverified) city
+   name gets no style: it isn't a confirmed jurisdiction, so it isn't dressed up as one. */
+function cityLegalName(city){
+  let nm = titleCase(String(city||'').trim()); if(!nm) return '';
+  if(/^everglades$/i.test(nm)) nm = 'Everglades City';   // Census BASENAME drops "City"; the town is "City of Everglades City"
+  const st = window.__cityIsPostal ? null : window.__cityStyle;
+  return st && !/^(city|town|village) of\b/i.test(nm) ? st+' of '+nm : nm;
+}
 function _shortAddr(s){ if(!s) return null; const t=String(s).split(',')[0].trim(); return t||String(s).trim(); }
 function buildBreadcrumb(county, city, meta){
   const addr = meta && meta.addr ? _shortAddr(meta.addr) : null;
   const parts = ['<span class="bc">Florida</span>'];
   if(county) parts.push('<span class="bc">'+esc(titleCase(county))+' County</span>');
   // Unincorporated land: the county IS the jurisdiction, and it's already the crumb before this one.
-  if(city || !county) parts.push('<span class="bc">'+(city?esc(titleCase(city)):'Unincorporated')+'</span>');
+  if(city || !county) parts.push('<span class="bc">'+(city?esc(cityLegalName(city)):'Unincorporated')+'</span>');
   if(addr) parts.push('<span class="bc cur">'+esc(addr)+'</span>');
   return '<div class="breadcrumb">'+parts.join('<span class="sep">\u203a</span>')+'</div>';
 }
@@ -33327,7 +33343,7 @@ function buildSummaryStrip(ed, meta){
   let chips='';
   if(ed.county) chips+=chip('County', ed.county+' County');
   // Unincorporated land is governed by the county, so the Juris chip names it ("Collier County").
-  chips+=chip('Juris', ed.municipality || (ed.county ? ed.county+' County' : 'Unincorporated'));
+  chips+=chip('Juris', ed.municipalityLegal || ed.municipality || (ed.county ? ed.county+' County' : 'Unincorporated'));
   if(ed.zoning) chips+=chip('Zoning', ed.zoning);
   if(ed.floodZone) chips+=chip('Flood', ed.floodZone, /^(a|v|ae|ve|ao|ah)\b/i.test(String(ed.floodZone))?'warn':'good');
   if(ed.windVult) chips+=chip('Wind', ed.windVult+' mph', (+ed.windVult>=140)?'warn':'');
