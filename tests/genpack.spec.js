@@ -403,6 +403,30 @@ test('live record: narration becomes the transcript and each named stop keeps a 
   await expect(page.locator('[data-k="svcAmps"]')).toHaveValue('200');
 });
 
+test('live record: words show while you talk and the picture is taken when the stop is said, not when the sentence ends', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => { const cv = document.createElement('canvas'); cv.width = 640; cv.height = 360; const g = cv.getContext('2d'); let n = 0;
+      setInterval(() => { g.fillStyle = `hsl(${n++ * 7 % 360},60%,50%)`; g.fillRect(0, 0, 640, 360); }, 50); return cv.captureStream(15); };
+    window.SpeechRecognition = class { start() { window.__rec = this; } stop() { this.onend && this.onend(); } };
+    window.__part = (t, i, fin) => window.__rec.onresult({ resultIndex: i, results: Object.assign([], { [i]: Object.assign([{ transcript: t }], { isFinal: !!fin }), length: i + 1 }) });
+  });
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await page.evaluate(() => { try { localStorage.removeItem('aog_genpack_job_v1'); } catch (e) {} });
+  await page.click('#liveBtn');
+  await page.waitForTimeout(600);
+  await page.evaluate(() => __part('generator spot is', 0, false));
+  await expect(page.locator('#liveSaid')).toContainText('generator spot is');            // shows before the sentence is final
+  expect(await page.evaluate(() => photos.map(p => p.label))).toEqual(['Generator spot']);  // picture taken on the spot
+  await page.evaluate(() => __part('generator spot is in the back yard by the AC panel', 0, false));
+  await page.evaluate(() => __part('Generator spot is in the back yard by the AC panel', 0, true));
+  expect(await page.evaluate(() => photos.map(p => p.label))).toEqual(['Generator spot']);  // no second picture when it finalizes
+  await expect(page.locator('#transcript')).toHaveValue('Generator spot is in the back yard by the AC panel.');
+  await page.evaluate(() => __part('gas meter on the north side', 1, false));
+  expect(await page.evaluate(() => photos.map(p => p.label))).toEqual(['Generator spot', 'Gas meter']);
+  await page.click('.lv-btn.stop');
+});
+
 /* ---------------------------------------------------------- the hub's Estimate form → GenPack */
 const ESTIMATE = { name: 'Brian Barrett', address: '671 S Barfield Dr', address2: 'Marco Island, FL 34145', hoa: '', sqft: '3,200', flood_zone: 'AE 10',
   parcel: '57900760005 / Marco Island', gen_brand: 'Generac', gen_size: '28kW', placement: ['Back'], elec_run_ft: '65', run: ['attic'], wiring: ['aluminum'],

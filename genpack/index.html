@@ -465,10 +465,17 @@ function toggleMic(){
   if(recWant){ recWant=false; try{rec.stop()}catch(e){} return; }
   recWant=true; startRec(SR);
 }
+var recSession=0;
 function startRec(SR){
-  rec=new SR(); rec.lang='en-US'; rec.continuous=true; rec.interimResults=false;
-  rec.onresult=function(e){ var t=''; for(var i=e.resultIndex;i<e.results.length;i++){ if(e.results[i].isFinal) t+=e.results[i][0].transcript.trim()+'. '; }
-    if(t){ var ta=$('transcript'); ta.value=(ta.value.replace(/\s+$/,'')+' '+t).trim(); saveJob(); if(window._onHeard) window._onHeard(t); } };
+  // interimResults: words show up while you're still talking. A phone only calls a sentence "final" after a
+  // pause (often 5–10 s), so waiting for finals is what made the caption — and the pictures — lag behind.
+  rec=new SR(); rec.lang='en-US'; rec.continuous=true; rec.interimResults=true; recSession++;
+  rec.onstart=function(){ recSession++; };   // a restart after a pause numbers its sentences from 0 again
+  rec.onresult=function(e){ var t='', part=''; for(var i=e.resultIndex;i<e.results.length;i++){ var r=e.results[i], tx=r[0].transcript.trim();
+      if(r.isFinal) t+=tx+'. '; else part+=(part?' ':'')+tx;
+      if(window._onPartial && tx) window._onPartial(tx, recSession+':'+i, r.isFinal); }
+    if(t){ var ta=$('transcript'); ta.value=(ta.value.replace(/\s+$/,'')+' '+t).trim(); saveJob(); if(window._onHeard) window._onHeard(t); }
+    if(window._onCaption) window._onCaption(part); };
   // Phones stop listening after a pause; keep going until the estimator taps stop.
   rec.onend=function(){ if(recWant){ try{ rec.start(); return; }catch(e){} } recOn=false; recWant=false; $('micBtn').classList.remove('rec'); };
   rec.onerror=function(ev){ if(ev && (ev.error==='not-allowed'||ev.error==='service-not-allowed')){ recWant=false; setStatus('err','Microphone permission was denied.'); } };
@@ -522,18 +529,27 @@ async function startLive(){
   }catch(e){ live.recorder=null; }    // pictures and narration still work without a saved video
   live.t0=Date.now(); live.timer=setInterval(function(){ var s=Math.round((Date.now()-live.t0)/1000); $('liveTime').textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); },1000);
   try{ if(navigator.wakeLock) live.lock=await navigator.wakeLock.request('screen'); }catch(e){}
-  window._onHeard=function(t){
-    $('liveSaid').textContent=t;
-    var low=t.toLowerCase();
-    // one picture per sentence: the stop named first in it
-    var best=null; STOPS.forEach(function(st){ var m=st[0].exec(low); if(m && (!best || m.index<best.at)) best={at:m.index,label:st[1]}; });
-    if(best && (!live.last[best.label] || Date.now()-live.last[best.label]>4000)){ live.last[best.label]=Date.now(); liveFrame(best.label); }
+  // The picture is taken the moment a stop's word is heard (from the in-progress words), not when the phone
+  // finishes the sentence seconds later — by then the camera has moved on.
+  live.snapped={}; live.heard='';
+  window._onPartial=function(tx, key, isFinal){
+    if(!live.snapped[key]){                            // one picture per sentence: the stop named first in it
+      var low=tx.toLowerCase(), best=null;
+      STOPS.forEach(function(st){ var m=st[0].exec(low); if(m && (!best || m.index<best.at)) best={at:m.index,label:st[1]}; });
+      if(best){
+        live.snapped[key]=best.label;
+        if(!live.last[best.label] || Date.now()-live.last[best.label]>4000){ live.last[best.label]=Date.now(); liveFrame(best.label); }
+      }
+    }
+    if(isFinal) delete live.snapped[key];              // the sentence is done; its slot can be reused after a restart
   };
+  window._onCaption=function(part){ $('liveSaid').innerHTML=esc(live.heard)+(part?' <span style="opacity:.6">'+esc(part)+'</span>':''); };
+  window._onHeard=function(t){ live.heard=t.trim(); $('liveSaid').textContent=live.heard; };
   if(SR){ if(!recWant){ recWant=true; startRec(SR); } }
   else $('liveSaid').textContent='Live narration isn’t supported in this browser — pictures only. Type or paste the transcript after.';
 }
 function stopLive(){
-  window._onHeard=null;
+  window._onHeard=null; window._onPartial=null; window._onCaption=null;
   if(recWant){ recWant=false; try{ rec.stop(); }catch(e){} }
   clearInterval(live.timer);
   try{ if(live.lock) live.lock.release(); }catch(e){}
