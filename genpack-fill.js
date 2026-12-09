@@ -1,0 +1,223 @@
+/* ============================================================
+   GenPack → hub forms hand-off  (genpack-fill.js)
+   ------------------------------------------------------------
+   GenPack (./genpack/) leaves one pending fill in localStorage under
+   'aog_genpack_fill' = { target:'site-visit', ts, job, ops:[…] } and then
+   opens the form. This script, loaded by each form GenPack fills, applies
+   those ops once (after the form has restored its own draft) and clears it.
+
+   The forms keep their saved data by POSITION, not by name, so GenPack
+   addresses fields the way a person reads the page instead:
+     {id:'sqft', val:'3700'}                         element by id
+     {id:'cu1', opt:'3 ton'}                         <select> option whose text starts with…
+     {scope:'Service size', nth:0, val:'200'}        n-th text box in the row that says…
+     {scope:'Electric meter type', before:'Meter Main'}   the box right before that word (✓)
+     {scope:'Gen-Pro Cable', after:'AL'}             the box right after that word (✓)
+     {table:'CU Wire', row:'Length', col:'3/0 CU', val:'30'}   a table cell
+     {ph:'Other / notes:', val:'…'}                  a box by its placeholder
+   A checkbox op ticks the box (check:false clears it). Text ops set the value.
+   Every op that can't be placed is listed in the banner, never dropped silently.
+   ============================================================ */
+(function (global) {
+  'use strict';
+  var KEY = 'aog_genpack_fill';
+  var CONTROL = 'input:not([type=hidden]):not([type=file]):not([type=button]):not([type=submit]):not(.mob-card-input),textarea,select';
+
+  function norm(s) {
+    return String(s == null ? '' : s).replace(/[ \s]+/g, ' ').replace(/[“”″]/g, '"').replace(/[’′]/g, "'")
+      .replace(/[▸▾▼▶]/g, '').trim().toLowerCase();
+  }
+  function bare(s) { return norm(s).replace(/[:.]+$/, '').trim(); }
+  function isControl(n) { return n && n.nodeType === 1 && n.matches && n.matches(CONTROL); }
+
+  // Flatten an element into an ordered list of [text] and [control] tokens.
+  function tokens(root) {
+    var out = [];
+    (function walk(n) {
+      for (var c = n.firstChild; c; c = c.nextSibling) {
+        if (c.nodeType === 3) { var t = c.textContent.trim(); if (t) out.push({ t: t }); }
+        else if (c.nodeType === 1) {
+          if (isControl(c)) out.push({ el: c });
+          else if (!/^(SCRIPT|STYLE)$/.test(c.tagName)) walk(c);
+        }
+      }
+    })(root);
+    return out;
+  }
+
+  // Smallest container whose text includes the scope words and that holds a control.
+  function findScope(doc, scope, within) {
+    var want = norm(scope), best = null, bestLen = Infinity;
+    var sel = within || '.permit-row,.field-row,.gen-check-group,.ts-options,tr,.footer-field,.form-row,.check-row,.yn-row,.row,li,p,div,section';
+    var list = doc.querySelectorAll(sel);
+    for (var i = 0; i < list.length; i++) {
+      var el = list[i], txt = norm(el.textContent);
+      if (txt.indexOf(want) < 0) continue;
+      if (!el.querySelector(CONTROL)) continue;
+      if (txt.length < bestLen) { best = el; bestLen = txt.length; }
+    }
+    return best;
+  }
+
+  function findInScope(scopeEl, op) {
+    var tk = tokens(scopeEl), i, k;
+    var kind = op.val !== undefined ? 'text' : 'check';   // a value goes in a box; no value means tick one
+    function ok(el) {
+      if (kind === 'check') return el.type === 'checkbox' || el.type === 'radio';
+      return !(el.type === 'checkbox' || el.type === 'radio');
+    }
+    if (op.before) {
+      var w = bare(op.before);
+      for (i = 0; i < tk.length; i++) if (tk[i].el && ok(tk[i].el)) {
+        for (k = i + 1; k < tk.length && tk[k].el; k++) {}
+        if (k < tk.length && k === i + 1 && bare(tk[k].t).indexOf(w) === 0) return tk[i].el;
+      }
+      return null;
+    }
+    if (op.after) {
+      var a = bare(op.after);
+      for (i = 1; i < tk.length; i++) if (tk[i].el && ok(tk[i].el) && tk[i - 1].t && bare(tk[i - 1].t).slice(-a.length) === a) return tk[i].el;
+      return null;
+    }
+    var n = op.nth || 0, seen = 0;
+    // Start counting after the scope words themselves, so a row that holds two
+    // questions ("Service size: __ Amps  Breaker size on Meter Main: __") works.
+    var start = 0, sw = norm(op.scope);
+    for (i = 0; i < tk.length; i++) if (tk[i].t && norm(tk[i].t).indexOf(sw) >= 0) { start = i; break; }
+    for (i = start; i < tk.length; i++) if (tk[i].el && ok(tk[i].el)) { if (seen === n) return tk[i].el; seen++; }
+    return null;
+  }
+
+  function findTable(doc, t) {
+    if (/^[#.]/.test(t)) { var el = doc.querySelector(t); return el && el.tagName !== 'TABLE' ? el.closest('table') : el; }
+    var want = bare(t), tables = doc.querySelectorAll('table');
+    for (var i = 0; i < tables.length; i++) {
+      var th = tables[i].querySelector('thead th, tr th');
+      if (th && bare(th.textContent).indexOf(want) === 0) return tables[i];   // pages add a "Clear" button to the header cell
+    }
+    return null;
+  }
+
+  function findCell(doc, op) {
+    var table = findTable(doc, op.table);
+    if (!table) return null;
+    var head = table.querySelector('thead tr') || table.querySelector('tr');
+    var cols = head ? Array.prototype.map.call(head.children, function (c) { return bare(c.textContent); }) : [];
+    var ci = cols.indexOf(bare(op.col));
+    if (ci < 0) return null;
+    var rows = table.querySelectorAll('tbody tr'), want = bare(op.row);
+    for (var r = 0; r < rows.length; r++) {
+      var first = rows[r].children[0];
+      if (!first || bare(first.textContent) !== want) continue;
+      var cell = rows[r].children[ci];
+      return cell ? cell.querySelector(CONTROL) : null;
+    }
+    return null;
+  }
+
+  function locate(doc, op) {
+    if (op.id) return doc.getElementById(op.id);
+    if (op.sel) return doc.querySelector(op.sel);
+    if (op.ph) {
+      var all = doc.querySelectorAll('[placeholder]');
+      for (var i = 0; i < all.length; i++) if (bare(all[i].getAttribute('placeholder')) === bare(op.ph)) return all[i];
+      return null;
+    }
+    if (op.table) { var c = findCell(doc, op); if (c) return c; return null; }
+    if (op.scope) { var s = findScope(doc, op.scope, op.within); return s ? findInScope(s, op) : null; }
+    return null;
+  }
+
+  function fire(el, type) {
+    try { el.dispatchEvent(new Event(type, { bubbles: true })); } catch (e) {}
+  }
+
+  function setOne(el, op) {
+    if (el.type === 'checkbox' || el.type === 'radio') {
+      el.checked = op.check !== false;
+      var w = el.parentElement;
+      if (w && w.classList && w.classList.contains('yn-checkbox-wrap')) w.classList.toggle('checked', el.checked);
+      fire(el, 'change');
+      return true;
+    }
+    if (el.tagName === 'SELECT') {
+      var pick = null;
+      for (var i = 0; i < el.options.length; i++) {
+        var o = el.options[i];
+        if (op.opt != null ? norm(o.text).indexOf(norm(op.opt)) === 0 : String(o.value) === String(op.val)) { pick = o; break; }
+      }
+      if (!pick) return false;
+      el.value = pick.value;
+      fire(el, 'change');
+      return true;
+    }
+    el.value = op.val == null ? '' : String(op.val);
+    if (el._mobMirror) el._mobMirror.value = el.value;
+    fire(el, 'input'); fire(el, 'change');
+    return true;
+  }
+
+  // Apply a list of ops to a document. Returns the ops that could not be placed.
+  function apply(doc, ops) {
+    var missed = [];
+    (ops || []).forEach(function (op) {
+      var el = null;
+      try { el = locate(doc, op); } catch (e) {}
+      if (!el || !setOne(el, op)) missed.push(op);
+    });
+    return missed;
+  }
+
+  function describe(op) {
+    return op.label || [op.scope, op.table, op.row, op.col, op.before, op.after, op.id, op.ph].filter(Boolean).join(' · ');
+  }
+
+  function banner(job, missed) {
+    var b = document.createElement('div');
+    b.id = 'genpack-fill-banner';
+    b.setAttribute('role', 'status');
+    b.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(14px + env(safe-area-inset-bottom,0px));z-index:99999;' +
+      'background:#0f1535;color:#E0F7FF;border:1px solid #F97316;border-radius:12px;padding:12px 14px;font:13px/1.45 system-ui,sans-serif;' +
+      'box-shadow:0 6px 24px rgba(0,0,0,.35);max-width:620px;margin:0 auto;';
+    var h = '<b style="color:#FBBF24">⚡ Filled by GenPack</b>' + (job ? ' — ' + esc(job) : '') +
+      '<div style="margin-top:4px">Check every entry before you save or print. Crew checks are left blank.</div>';
+    if (missed.length) h += '<div style="margin-top:6px;color:#FCA5A5">' + missed.length + ' item' + (missed.length > 1 ? 's' : '') +
+      ' could not be placed: ' + esc(missed.slice(0, 6).map(describe).join('; ')) + (missed.length > 6 ? '…' : '') + '</div>';
+    h += '<button type="button" style="margin-top:8px;background:#F97316;color:#0a0e27;border:0;border-radius:8px;padding:6px 12px;font-weight:700;cursor:pointer">Got it</button>';
+    b.innerHTML = h;
+    b.querySelector('button').onclick = function () { b.remove(); };
+    document.body.appendChild(b);
+  }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  function pageName() {
+    var p = location.pathname.replace(/\/index\.html$/, '/').replace(/\/+$/, '');
+    return p.slice(p.lastIndexOf('/') + 1);
+  }
+
+  function runPending() {
+    var raw = null, data = null;
+    try { raw = localStorage.getItem(KEY); } catch (e) { return; }
+    if (!raw) return;
+    try { data = JSON.parse(raw); } catch (e) { try { localStorage.removeItem(KEY); } catch (e2) {} return; }
+    if (!data || data.target !== pageName()) return;
+    // A fill older than an hour was abandoned; don't surprise someone with it later.
+    if (data.ts && Date.now() - data.ts > 3600 * 1000) { try { localStorage.removeItem(KEY); } catch (e) {} return; }
+    try { localStorage.removeItem(KEY); } catch (e) {}
+    var missed = apply(document, data.ops);
+    // Let each form re-run its own derived bits and save the filled draft.
+    ['applyYNColors', 'calc', 'saveFormData', 'doSave', '_autosaveNow', 'aogScheduleSave'].forEach(function (f) {
+      if (typeof global[f] === 'function') { try { global[f](); } catch (e) {} }
+    });
+    document.querySelectorAll('textarea').forEach(function (ta) { fire(ta, 'input'); });
+    banner(data.job, missed);
+    global.__genpackFilled = { missed: missed.length, ops: (data.ops || []).length };
+  }
+
+  global.AOGFill = { apply: apply, locate: locate, KEY: KEY };
+
+  // After the form's own restore (forms restore at load + ~100 ms).
+  function later() { setTimeout(runPending, 700); }
+  if (document.readyState === 'complete') later();
+  else global.addEventListener('load', later);
+})(window);

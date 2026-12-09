@@ -583,6 +583,7 @@ body.dark [style*="#fff3cd"] *{color:inherit;}
 }
 </style>
 <script src="../update-banner.js"></script>
+<script src="../genpack-fill.js"></script>   <!-- GenPack hand-off: fills this form once when GenPack opens it -->
 </head>
 <body>
 
@@ -3362,7 +3363,7 @@ var _aogRestoring=false, _aogSaveTimer=null;
 // key was removed and write the old job straight back — the reload would then
 // restore it and nothing would look reset. Nothing may re-arm a save once the
 // clear has run.
-var _aogSaveBlocked=false;
+var _aogSaveBlocked=/[?&]genpack=preview\b/.test(location.search);   // GenPack's hidden copy never saves
 
 function aogUpdateSaveStatus(txt){
   var el=document.getElementById('aog-save-status');
@@ -3412,6 +3413,7 @@ function aogScheduleSave(){
   if(_aogRestoring || _aogSaveBlocked) return;
   if(_aogSaveTimer) clearTimeout(_aogSaveTimer);
   _aogSaveTimer=setTimeout(function(){
+    if(_aogSaveBlocked) return;   // blocked after this was scheduled (New Job, or GenPack's preview copy)
     try{ localStorage.setItem(AOG_SAVE_KEY, JSON.stringify(aogSnapshot())); aogUpdateSaveStatus(); }
     catch(e){ aogUpdateSaveStatus('⚠ Save off'); }
   },400);
@@ -3674,8 +3676,11 @@ window.addEventListener('load',function(){
   }
   aogBuildDefaults();
 
-  // Restore any autosaved job from this device, then begin autosaving
-  aogRestore();
+  // Restore any autosaved job from this device, then begin autosaving.
+  // GenPack runs this page in a hidden frame (?genpack=preview) to read the
+  // results for a job: that copy starts blank and never saves over the real job.
+  if(/[?&]genpack=preview\b/.test(location.search)) _aogSaveBlocked=true;
+  else aogRestore();
   document.addEventListener('input', aogScheduleSave, true);
   document.addEventListener('change', aogScheduleSave, true);
   document.addEventListener('focusout', function(){ aogNormalizeNumbers(); aogBlankZeros(); calc(); }, true);

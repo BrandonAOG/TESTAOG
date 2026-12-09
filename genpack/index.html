@@ -1,0 +1,805 @@
+<!DOCTYPE html>
+<!--
+© 2026 Brandon Keilholz — All rights reserved.
+Created by Brandon Keilholz. Licensed for use by Always On Generators.
+Proprietary. Unauthorized copying or distribution is prohibited.
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>AOG GenPack</title>
+<script src="../battery-saver.js"></script>
+<script src="../scroll-lock.js" defer></script>
+<script src="../sounds.js" defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js" defer></script>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;700;900&family=Share+Tech+Mono&family=Exo+2:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="manifest" href="../manifest.json">
+<link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+<meta name="theme-color" content="#FBBF24">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="AOG Forms">
+<style>
+:root{
+  --bg:#f8f9fa; --bg2:#ffffff; --bg3:#f1f3f5; --border:#dee2e6;
+  --text:#1F2937; --text2:#4b5563; --accent:#D97706; --accent2:#B45309;
+  --cyan:#0891b2; --success:#059669; --danger:#DC2626; --warn:#d97706; --info:#2563eb;
+  --shadow:0 2px 8px rgba(0,0,0,.08); --radius:12px;
+}
+.dark{
+  --bg:#0A0E27; --bg2:#0f1535; --bg3:#141a3a; --border:#1e2a4a;
+  --text:#E0F7FF; --text2:#94a3b8; --accent:#00FFC8; --accent2:#06B6D4;
+  --cyan:#00FFC8; --success:#10b981; --danger:#ef4444; --warn:#f59e0b; --info:#60a5fa;
+  --shadow:0 2px 8px rgba(0,255,200,.06);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font-family:'Exo 2',system-ui,sans-serif;transition:background .3s,color .3s;-webkit-text-size-adjust:100%}
+.action-bar{display:flex;gap:8px;align-items:center;padding:10px 12px;padding-top:max(10px,env(safe-area-inset-top,10px));background:#1a1a2e;position:sticky;top:0;z-index:50;flex-wrap:wrap}
+.ab-btn{background:rgba(255,255,255,.08);color:#D97706;border:1px solid rgba(217,119,6,.35);border-radius:8px;padding:8px 13px;font-family:'Orbitron',sans-serif;font-weight:700;font-size:12px;text-decoration:none;cursor:pointer;white-space:nowrap}
+.ab-btn:hover{background:rgba(217,119,6,.15)}
+.theme-toggle-ab{margin-left:auto;background:rgba(255,255,255,.08);border:1px solid rgba(217,119,6,.35);border-radius:8px;padding:8px 11px;font-size:15px;cursor:pointer}
+.header{position:relative;text-align:center;padding:18px 14px 16px;background:linear-gradient(180deg,#11162e,#0d1226);overflow:hidden}
+.header::before,.header::after{content:'';position:absolute;height:2px;width:80%;left:10%;background:linear-gradient(90deg,transparent,#FBBF24,#F97316,#00D4FF,transparent)}
+.header::before{top:0}.header::after{bottom:0}
+.logo-wrap{display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:8px}
+.logo-img{width:56px;height:56px;object-fit:contain;filter:drop-shadow(0 0 12px rgba(251,191,36,.6))}
+.company-name{font-family:'Orbitron',sans-serif;font-size:clamp(1rem,4.5vw,1.3rem);font-weight:900;letter-spacing:2px;line-height:1.1;background:linear-gradient(135deg,#FBBF24,#F97316 50%,#EA580C);-webkit-background-clip:text;background-clip:text;color:transparent;text-align:left}
+.tool-title{font-family:'Orbitron',sans-serif;font-size:.7rem;letter-spacing:4px;color:#94a3b8;margin-top:6px;text-transform:uppercase}
+.tool-title span{color:#F97316}
+.badge{display:inline-block;margin-top:8px;font-family:'Share Tech Mono',monospace;font-size:10px;letter-spacing:1px;color:#0a0e27;background:#FBBF24;padding:3px 9px;border-radius:12px}
+.main{padding:16px;max-width:900px;margin:0 auto}
+.card{background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin-bottom:14px;box-shadow:var(--shadow)}
+.card-title{font-family:'Orbitron',sans-serif;font-size:11px;font-weight:700;color:var(--accent);letter-spacing:1.5px;text-transform:uppercase;margin-bottom:14px;display:flex;align-items:center;gap:8px}
+.card-title::before{content:'';width:3px;height:14px;background:var(--accent);border-radius:2px}
+label,.lbl{font-size:11px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.8px;display:block;margin-bottom:5px}
+input[type=text],input[type=password],input[type=number],textarea,select{width:100%;background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:10px 12px;font-family:'Exo 2',sans-serif;font-size:16px;outline:none}
+input:focus,textarea:focus,select:focus{border-color:var(--accent)}
+textarea{resize:vertical;min-height:90px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;background:var(--accent);color:#0a0e27;border:none;font-family:'Orbitron',sans-serif;font-weight:700;font-size:13px;letter-spacing:.5px;border-radius:10px;padding:13px 14px;cursor:pointer}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn.secondary{background:var(--bg3);color:var(--text);border:1px solid var(--border)}
+.btn.small{width:auto;padding:9px 13px;font-size:11px}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.btnrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.btnrow .btn{width:auto;flex:1 1 160px}
+.hint{font-size:12px;color:var(--text2);line-height:1.5;margin-top:8px}
+.hint a{color:var(--accent)}
+details.settings summary{cursor:pointer;font-family:'Orbitron',sans-serif;font-size:11px;font-weight:700;color:var(--text2);letter-spacing:1px;text-transform:uppercase;list-style:none}
+details.settings summary::-webkit-details-marker{display:none}
+details.settings summary::before{content:'⚙ ';color:var(--accent)}
+.keystate{font-size:11px;font-weight:700;margin-left:6px}
+.keystate.set{color:var(--success)}.keystate.unset{color:var(--warn)}
+.photorow{display:flex;flex-wrap:wrap;gap:9px;margin-top:10px}
+.thumb{position:relative;width:76px;height:76px;border-radius:9px;overflow:hidden;border:1px solid var(--border);background:var(--bg3)}
+.thumb img{width:100%;height:100%;object-fit:cover}
+.thumb .x{position:absolute;top:2px;right:2px;width:22px;height:22px;border-radius:50%;background:rgba(0,0,0,.65);color:#fff;border:none;font-size:13px;line-height:1;cursor:pointer}
+.addphoto{width:76px;height:76px;border-radius:9px;border:2px dashed var(--border);background:var(--bg3);color:var(--text2);font-size:24px;display:flex;align-items:center;justify-content:center;cursor:pointer;text-transform:none;letter-spacing:0;margin:0}
+.miccol{display:flex;gap:8px;align-items:flex-start}
+.micbtn{flex:none;width:48px;height:48px;border-radius:10px;border:1px solid var(--border);background:var(--bg3);color:var(--text);font-size:20px;cursor:pointer}
+.micbtn.rec{background:var(--danger);color:#fff;border-color:var(--danger);animation:pulse 1.2s infinite}
+@keyframes pulse{50%{opacity:.7}}
+.status{display:flex;align-items:center;gap:9px;font-size:13px;color:var(--text2);padding:10px 0}
+.spin{width:16px;height:16px;border:2px solid var(--border);border-top-color:var(--accent);border-radius:50%;animation:sp .8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+.err{background:rgba(220,38,38,.1);border:1px solid var(--danger);color:var(--danger);border-radius:9px;padding:10px 12px;font-size:13px;line-height:1.5;margin-top:8px}
+.gate{background:rgba(217,119,6,.1);border:1px dashed var(--accent);border-radius:9px;padding:9px 12px;font-size:12.5px;color:var(--accent);margin-bottom:12px;line-height:1.45}
+.filebox{display:flex;align-items:center;gap:10px;background:var(--bg3);border:1px dashed var(--border);border-radius:9px;padding:10px 12px;font-size:13px;margin-top:4px}
+.filebox span{flex:1;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* summary */
+.grp{margin-top:12px;border:1px solid var(--border);border-radius:10px;overflow:hidden}
+.grp>summary{cursor:pointer;padding:10px 12px;background:var(--bg3);font-family:'Orbitron',sans-serif;font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--text);list-style:none;display:flex;gap:8px;align-items:center}
+.grp>summary::-webkit-details-marker{display:none}
+.grp>summary .cnt{margin-left:auto;font-family:'Share Tech Mono',monospace;font-size:11px;color:var(--text2);letter-spacing:0}
+.frow{display:grid;grid-template-columns:minmax(120px,38%) 1fr auto;gap:8px;align-items:center;padding:7px 12px;border-top:1px solid var(--border)}
+.frow .fl{font-size:12.5px;color:var(--text2)}
+.frow input,.frow select{padding:7px 9px;font-size:15px}
+.frow.req .fl::after{content:' *';color:var(--danger)}
+.frow.missing{background:rgba(220,38,38,.06)}
+.frow.ai{background:rgba(37,99,235,.06)}
+.src{font-family:'Share Tech Mono',monospace;font-size:10px;padding:2px 7px;border-radius:10px;white-space:nowrap;border:1px solid var(--border);color:var(--text2)}
+.src.heard{color:var(--success);border-color:var(--success)}
+.src.ai{color:var(--info);border-color:var(--info)}
+.src.rule{color:var(--accent);border-color:var(--accent)}
+.src.typed{color:var(--text);}
+.src.missing{color:var(--danger);border-color:var(--danger)}
+.flags{list-style:none;margin-top:6px}
+.flags li{font-size:13px;line-height:1.45;padding:6px 10px;border-left:3px solid var(--warn);background:var(--bg3);border-radius:0 8px 8px 0;margin-bottom:5px}
+.flags li.bad{border-left-color:var(--danger)}
+.flags li.ai{border-left-color:var(--info)}
+/* package */
+.sec{margin-top:16px}
+.sec h3{font-family:'Orbitron',sans-serif;font-size:11px;letter-spacing:1.2px;color:var(--text);text-transform:uppercase;margin-bottom:8px}
+.kv{display:grid;grid-template-columns:minmax(110px,40%) 1fr;gap:4px 10px;font-size:13.5px}
+.kv div:nth-child(odd){color:var(--text2)}
+.chk{display:flex;gap:9px;align-items:flex-start;padding:8px 10px;background:var(--bg3);border:1px solid var(--border);border-radius:9px;margin-bottom:6px;font-size:13px;line-height:1.4}
+.chk .r{flex:none;font-weight:800;font-size:10.5px;padding:2px 7px;border-radius:10px;text-transform:uppercase;letter-spacing:.5px;margin-top:1px}
+.r.pass{background:rgba(5,150,105,.16);color:var(--success)}
+.r.warn{background:rgba(220,38,38,.14);color:var(--danger)}
+.r.confirm,.r.cant{background:rgba(217,119,6,.18);color:var(--warn)}
+.r.info{background:rgba(37,99,235,.12);color:var(--info)}
+.chk small{display:block;color:var(--text2);font-size:11.5px;margin-top:2px}
+.pl{width:100%;border-collapse:collapse;font-size:13px}
+.pl td{border-top:1px solid var(--border);padding:7px 6px;vertical-align:top}
+.pl td.q{font-weight:800;color:var(--accent);white-space:nowrap;width:1%}
+.pl tr.flag td{background:rgba(217,119,6,.07)}
+.pl tr.sech td{font-size:10px;letter-spacing:.6px;color:var(--text2);font-weight:700;text-transform:uppercase;padding-top:12px;border-top:0}
+.pl small{color:var(--text2);display:block;font-size:11.5px}
+.mono{font-family:'Share Tech Mono',monospace;font-size:12.5px;word-break:break-word}
+.lcres{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
+.lcres div{background:var(--bg3);border:1px solid var(--border);border-radius:9px;padding:8px 10px}
+.lcres b{display:block;font-family:'Orbitron',sans-serif;font-size:13px;margin-top:3px;color:var(--text)}
+.lcres span{font-size:10.5px;color:var(--text2);text-transform:uppercase;letter-spacing:.6px}
+.foot-note{font-size:10.5px;color:var(--text2);text-align:center;margin:18px 0 8px;line-height:1.5}
+@media (max-width:560px){ .frow{grid-template-columns:1fr auto} .frow .fl{grid-column:1/3} .row2{grid-template-columns:1fr} }
+</style>
+</head>
+<body>
+<div class="action-bar">
+  <a class="ab-btn" href="../">🏠 HOME</a>
+  <button class="ab-btn" type="button" onclick="newJob()">↺ NEW JOB</button>
+  <button class="theme-toggle-ab" id="themeBtn" onclick="toggleTheme()" title="Toggle light/dark">🌙</button>
+</div>
+
+<div class="header">
+  <div class="logo-wrap">
+    <img src="../logo.png" alt="AOG" class="logo-img" onerror="this.style.display='none'">
+    <div class="company-name">Always On<br>Generators</div>
+  </div>
+  <div class="tool-title"><span>GenPack</span> · Install Package</div>
+  <span class="badge">BETA · FIELD TEST</span>
+</div>
+
+<div class="main">
+
+  <!-- AI SETUP -->
+  <div class="card">
+    <details class="settings" id="setBlock">
+      <summary>AI setup <span class="keystate unset" id="keyState">— no key yet</span></summary>
+      <div style="margin-top:12px">
+        <label for="apiKey">Anthropic API key (stays on this device only)</label>
+        <input type="password" id="apiKey" placeholder="sk-ant-..." autocomplete="off">
+        <div class="row2" style="margin-top:10px">
+          <div><label for="model">Model</label><input type="text" id="model" placeholder="claude-sonnet-4-5"></div>
+          <div style="display:flex;align-items:flex-end"><button class="btn small" style="width:100%" onclick="saveKey()">Save</button></div>
+        </div>
+        <div class="hint">Same key as the old Walkthrough tool. It's kept only in this browser and sent only to Anthropic. Without a key GenPack still reads your narration; the key adds the survey, panel schedules and nameplates.</div>
+      </div>
+    </details>
+  </div>
+
+  <!-- 1 CAPTURE -->
+  <div class="card" id="captureCard">
+    <div class="card-title">1 · Capture the job</div>
+
+    <label>Site survey (PDF or photo)</label>
+    <div class="filebox"><span id="surveyName">No survey yet</span>
+      <label class="btn small secondary" for="surveyInput" style="margin:0;text-transform:none;letter-spacing:0">Choose</label>
+      <input type="file" id="surveyInput" accept="application/pdf,image/*" hidden>
+    </div>
+
+    <label style="margin-top:14px">Walk-through narration</label>
+    <div class="miccol">
+      <button class="micbtn" id="micBtn" title="Narrate live (follows the walk-through script)" onclick="toggleMic()" aria-label="Narrate">🎙️</button>
+      <textarea id="transcript" placeholder="Tap 🎙 and talk through Eric's script as you walk: “Address … Customer … Jurisdiction … Generator Generac 26 kW, air-cooled. Fuel: propane …”  Or paste a transcript here."></textarea>
+    </div>
+    <div class="hint">Say the <b>bold words</b> from the script the same way every time. Phones can't pull speech out of a saved video, so narrate live with 🎙 while you film, or paste the transcript from a voice memo.</div>
+
+    <label style="margin-top:14px">Video + stills — panels (cover off), panel schedules straight on, nameplates</label>
+    <div class="photorow" id="photoRow">
+      <label class="addphoto" for="photoInput" title="Add video or photos">＋</label>
+      <input type="file" id="photoInput" accept="video/*,image/*" multiple hidden>
+    </div>
+    <div class="hint" id="photoHint">Up to 24 pictures. Video is cut into still frames.</div>
+
+    <div class="btnrow">
+      <button class="btn" id="readBtn" onclick="readJob()">✨ Read the walk-through</button>
+    </div>
+    <div id="status"></div>
+  </div>
+
+  <!-- 2 SUMMARY -->
+  <div class="card" id="summaryCard" style="display:none">
+    <div class="card-title">2 · Confirm the summary</div>
+    <div class="gate">Nothing is built until you confirm this. Fix anything it heard or read wrong. <b>Blue</b> = read by AI, <b>red</b> = missing.</div>
+    <ul class="flags" id="flagList"></ul>
+    <div id="fieldGroups"></div>
+    <div class="btnrow">
+      <button class="btn" id="confirmBtn" onclick="confirmSummary()">✓ Confirm & build the package</button>
+    </div>
+    <div id="confirmStatus"></div>
+  </div>
+
+  <!-- 3 PACKAGE -->
+  <div class="card" id="packageCard" style="display:none">
+    <div class="card-title">3 · Install package</div>
+    <div class="gate" id="sheetGate">Built from Eric's template sheet. Only lines marked Current go on the pick list; only signed-off code checks run. <b>Check</b> = count or confirm by hand.</div>
+
+    <div class="sec"><h3>Load calc</h3><div id="lcOut"><div class="status"><span class="spin"></span><span>Running the load calculator…</span></div></div></div>
+    <div class="sec"><h3>Generator &amp; switches</h3><div id="genOut"></div></div>
+    <div class="sec"><h3>Code checks</h3><div id="checksOut"></div></div>
+    <div class="sec"><h3>Riser</h3>
+      <label for="riserLayout">Layout (best match first)</label>
+      <select id="riserLayout" onchange="riserChanged('layout')"></select>
+      <div class="row2" style="margin-top:8px">
+        <div><label for="riserGround">Grounding</label><select id="riserGround" onchange="riserChanged('ground')"><option>Rods</option><option>Ufer</option></select></div>
+        <div><label for="riserKw">kW drawing</label><select id="riserKw" onchange="riserChanged('kw')"></select></div>
+      </div>
+      <div id="riserOut" class="hint"></div>
+      <div class="btnrow"><button class="btn secondary small" onclick="viewRiser()">📄 Open riser (filled in)</button></div>
+    </div>
+    <div class="sec"><h3>Pick list</h3><div id="pickOut"></div></div>
+    <div class="sec"><h3>Gas</h3><div id="gasOut"></div></div>
+    <div class="sec"><h3>Fill the hub forms</h3>
+      <div class="hint" style="margin-top:0">Each one opens the form filled in. It replaces that form's current draft on this device — crew checks stay blank.</div>
+      <div class="btnrow">
+        <button class="btn secondary" onclick="sendTo('site-visit')">📋 Site Visit</button>
+        <button class="btn secondary" onclick="sendTo('pre-checklist')">✅ Pre-Checklist</button>
+        <button class="btn secondary" onclick="sendTo('gas-install')">🔥 Gas Install</button>
+        <button class="btn secondary" onclick="sendTo('elect-install')">⚡ Elect Install</button>
+        <button class="btn secondary" onclick="sendTo('load-calcs')">🧮 Load Calc</button>
+      </div>
+    </div>
+    <div class="btnrow" style="margin-top:16px">
+      <button class="btn" onclick="downloadPackage()">⤓ Package PDF</button>
+      <button class="btn secondary" onclick="copySummary()">📋 Copy summary</button>
+    </div>
+    <div id="pkgStatus"></div>
+  </div>
+
+  <div class="foot-note">GenPack · Always On Generators · the estimator confirms every package · not a substitute for a field verification</div>
+</div>
+
+<iframe id="lcFrame" title="Load calculator (hidden)" aria-hidden="true" tabindex="-1" style="position:fixed;left:-10000px;top:0;width:1100px;height:900px;border:0;visibility:hidden"></iframe>
+
+<script src="../update-banner.js"></script>
+<script src="genpack-rules.js"></script>
+<script>window.AOG_RISER_BASE = '../risers/';</script>
+<script src="riser-pack.js"></script>
+<script>window.AOG_ISO_BASE = '../isos/';</script>
+<script src="iso-pack.js"></script>
+<script>
+'use strict';
+var $ = function (id) { return document.getElementById(id); };
+var G = window.GenPack;
+var darkMode = false;
+function toggleTheme(){ darkMode=!darkMode; document.body.classList.toggle('dark',darkMode); $('themeBtn').textContent=darkMode?'☀️':'🌙'; try{localStorage.setItem('aog-theme',darkMode?'dark':'light')}catch(e){} }
+(function(){ var s=null; try{s=localStorage.getItem('aog-theme')}catch(e){} var p=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches; if(s==='dark'||(!s&&p)){darkMode=true;document.body.classList.add('dark');$('themeBtn').textContent='☀️';} })();
+function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
+function confirmBox(msg, title, ok){ return window.AOGConfirm ? AOGConfirm(msg,{title:title||'GENPACK',confirmText:ok||'OK'}) : Promise.resolve(window.confirm(msg)); }
+
+/* ---------- key / model (shared with the old Walkthrough tool) ---------- */
+var K_KEY='aog_anthropic_key', K_MODEL='aog_anthropic_model', DEFAULT_MODEL='claude-sonnet-4-5';
+function getKey(){ try{return (localStorage.getItem(K_KEY)||'').trim()}catch(e){return ''} }
+function getModel(){ try{return (localStorage.getItem(K_MODEL)||DEFAULT_MODEL).trim()||DEFAULT_MODEL}catch(e){return DEFAULT_MODEL} }
+function refreshKeyState(){ var el=$('keyState'); if(getKey()){ el.textContent='✓ key saved'; el.className='keystate set'; } else { el.textContent='— no key yet'; el.className='keystate unset'; } }
+function saveKey(){ try{ localStorage.setItem(K_KEY,$('apiKey').value.trim()); localStorage.setItem(K_MODEL,($('model').value.trim()||DEFAULT_MODEL)); }catch(e){} refreshKeyState(); if(getKey()) $('setBlock').open=false; }
+(function(){ try{ $('apiKey').value=localStorage.getItem(K_KEY)||''; }catch(e){} $('model').value=getModel(); refreshKeyState(); })();
+
+/* ---------- job state (device only; pictures stay in memory) ---------- */
+var JOB_KEY = 'aog_genpack_job_v1';
+var job = { v:{}, src:{}, transcript:'', confirmed:false, layout:'', grounding:'Rods', kwDrawing:'', aiFlags:[] };
+var photos = [], survey = null;
+function saveJob(){ try{ job.transcript=$('transcript').value; localStorage.setItem(JOB_KEY, JSON.stringify(job)); }catch(e){} }
+function loadJob(){
+  try{ var raw=localStorage.getItem(JOB_KEY); if(raw){ var j=JSON.parse(raw); if(j&&j.v) job=Object.assign(job,j); } }catch(e){}
+  $('transcript').value = job.transcript || '';
+  if (Object.keys(job.v).length) { renderSummary(); }
+  if (job.confirmed) buildPackage();
+}
+$('transcript').addEventListener('input', function(){ clearTimeout(window._tsT); window._tsT=setTimeout(saveJob,600); });
+function newJob(){
+  confirmBox('Start a new GenPack job? This clears the narration, pictures and summary on this device.','↺ NEW JOB','New Job').then(function(ok){
+    if(!ok) return;
+    try{ localStorage.removeItem(JOB_KEY); }catch(e){}
+    job = { v:{}, src:{}, transcript:'', confirmed:false, layout:'', grounding:'Rods', kwDrawing:'', aiFlags:[] };
+    photos=[]; survey=null; renderPhotos(); $('surveyName').textContent='No survey yet'; $('transcript').value='';
+    $('summaryCard').style.display='none'; $('packageCard').style.display='none'; setStatus(null);
+    window.scrollTo({top:0,behavior:'smooth'});
+  });
+}
+
+/* ---------- status ---------- */
+function setStatus(kind,msg,el){
+  el = el || $('status');
+  if(!msg){ el.innerHTML=''; return; }
+  if(kind==='busy') el.innerHTML='<div class="status"><span class="spin"></span><span>'+esc(msg)+'</span></div>';
+  else if(kind==='err') el.innerHTML='<div class="err">'+esc(msg)+'</div>';
+  else el.innerHTML='<div class="status"><span>'+esc(msg)+'</span></div>';
+}
+
+/* ---------- survey ---------- */
+$('surveyInput').addEventListener('change', async function(e){
+  var f=e.target.files[0]; e.target.value=''; if(!f) return;
+  if (f.size > 25*1024*1024) { setStatus('err','That survey is over 25 MB — too big to send. Save a smaller copy or a photo of the page.'); return; }
+  try{
+    if (f.type==='application/pdf') { var b64 = await fileB64(f); survey={kind:'pdf',name:f.name,b64:b64}; }
+    else { var d=await downscale(f,2000,0.82); survey={kind:'img',name:f.name,b64:d.b64,media:d.media}; }
+    $('surveyName').textContent = f.name;
+  }catch(err){ setStatus('err','Couldn’t read that survey file.'); }
+});
+function fileB64(f){ return new Promise(function(res,rej){ var r=new FileReader(); r.onload=function(){ res(String(r.result).split(',')[1]); }; r.onerror=rej; r.readAsDataURL(f); }); }
+
+/* ---------- pictures ---------- */
+var MAX_PICS = 24;
+$('photoInput').addEventListener('change', async function(e){
+  var files=[].slice.call(e.target.files); e.target.value='';
+  for (var i=0;i<files.length;i++){ var f=files[i];
+    try{
+      if(f.type.indexOf('video/')===0){
+        setStatus('busy','Pulling still frames from the video…');
+        var frames = await extractFrames(f, Math.max(1, Math.min(12, MAX_PICS - photos.length)));
+        if(!frames.length) setStatus('err','Couldn’t read that video on this device — add photos instead.');
+        else { frames.forEach(function(fr){ if(photos.length<MAX_PICS) photos.push(fr); }); setStatus(null); }
+      } else if (photos.length < MAX_PICS) photos.push(await downscale(f,1600,0.8));
+    }catch(err){ setStatus('err','Couldn’t read that file — try another.'); }
+  }
+  renderPhotos();
+});
+function extractFrames(file, cap){
+  return new Promise(function(resolve){
+    var v=document.createElement('video'); v.muted=true; v.defaultMuted=true; v.playsInline=true; v.setAttribute('playsinline',''); v.preload='auto';
+    var url=URL.createObjectURL(file), frames=[], done=false;
+    function finish(){ if(done) return; done=true; try{URL.revokeObjectURL(url)}catch(e){} try{v.pause()}catch(e){} resolve(frames); }
+    var bail=setTimeout(finish, 25000);
+    function grabAt(t){ return new Promise(function(res){
+      function on(){ v.removeEventListener('seeked',on);
+        try{ var max=1600, w=v.videoWidth||0, h=v.videoHeight||0; if(!w||!h) return res();
+          var sc=Math.min(1,max/Math.max(w,h)); w=Math.round(w*sc); h=Math.round(h*sc);
+          var c=document.createElement('canvas'); c.width=w; c.height=h; c.getContext('2d').drawImage(v,0,0,w,h);
+          var d=c.toDataURL('image/jpeg',0.75); frames.push({dataUrl:d,media:'image/jpeg',b64:d.split(',')[1]});
+        }catch(e){} res(); }
+      v.addEventListener('seeked',on); try{ v.currentTime=t; }catch(e){ res(); }
+    }); }
+    v.onloadedmetadata=async function(){
+      var dur=isFinite(v.duration)&&v.duration>0?v.duration:0;
+      try{ await v.play(); v.pause(); }catch(e){}
+      var times=[]; if(dur){ var n=Math.max(3,Math.min(cap,Math.round(dur/4))); for(var i=0;i<n;i++) times.push(dur*(i+0.5)/n); } else times=[0.1];
+      for(var k=0;k<times.length;k++){ if(done) break; await grabAt(times[k]); }
+      clearTimeout(bail); finish();
+    };
+    v.onerror=function(){ clearTimeout(bail); finish(); };
+    v.src=url;
+  });
+}
+function downscale(file,max,q){
+  return new Promise(function(res,rej){
+    var img=new Image(), url=URL.createObjectURL(file);
+    img.onload=function(){ var w=img.width,h=img.height,sc=Math.min(1,max/Math.max(w,h)); w=Math.round(w*sc); h=Math.round(h*sc);
+      var c=document.createElement('canvas'); c.width=w; c.height=h; c.getContext('2d').drawImage(img,0,0,w,h);
+      URL.revokeObjectURL(url); var d=c.toDataURL('image/jpeg',q); res({dataUrl:d,media:'image/jpeg',b64:d.split(',')[1]}); };
+    img.onerror=function(){ URL.revokeObjectURL(url); rej(new Error('bad image')); };
+    img.src=url;
+  });
+}
+function renderPhotos(){
+  var row=$('photoRow'); row.querySelectorAll('.thumb').forEach(function(t){t.remove();});
+  photos.forEach(function(p,i){ var d=document.createElement('div'); d.className='thumb';
+    d.innerHTML='<img src="'+p.dataUrl+'" alt=""><button class="x" type="button" aria-label="Remove picture">×</button>';
+    d.querySelector('button').onclick=function(){ photos.splice(i,1); renderPhotos(); };
+    row.insertBefore(d,row.querySelector('.addphoto')); });
+  $('photoHint').textContent = photos.length ? photos.length+' of '+MAX_PICS+' pictures.' : 'Up to '+MAX_PICS+' pictures. Video is cut into still frames.';
+}
+
+/* ---------- live narration ---------- */
+var rec=null, recOn=false, recWant=false;
+function toggleMic(){
+  var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR){ setStatus('err','Live narration isn’t supported in this browser — paste a transcript instead.'); return; }
+  if(recWant){ recWant=false; try{rec.stop()}catch(e){} return; }
+  recWant=true; startRec(SR);
+}
+function startRec(SR){
+  rec=new SR(); rec.lang='en-US'; rec.continuous=true; rec.interimResults=false;
+  rec.onresult=function(e){ var t=''; for(var i=e.resultIndex;i<e.results.length;i++){ if(e.results[i].isFinal) t+=e.results[i][0].transcript.trim()+'. '; }
+    if(t){ var ta=$('transcript'); ta.value=(ta.value.replace(/\s+$/,'')+' '+t).trim(); saveJob(); } };
+  // Phones stop listening after a pause; keep going until the estimator taps stop.
+  rec.onend=function(){ if(recWant){ try{ rec.start(); return; }catch(e){} } recOn=false; recWant=false; $('micBtn').classList.remove('rec'); };
+  rec.onerror=function(ev){ if(ev && (ev.error==='not-allowed'||ev.error==='service-not-allowed')){ recWant=false; setStatus('err','Microphone permission was denied.'); } };
+  try{ rec.start(); recOn=true; $('micBtn').classList.add('rec'); }catch(e){ recWant=false; }
+}
+
+/* ---------- read: script parser + optional AI ---------- */
+async function readJob(){
+  if (recWant) { recWant=false; try{rec.stop()}catch(e){} }
+  var text=$('transcript').value.trim();
+  if(!text && !photos.length && !survey){ setStatus('err','Narrate the walk-through, paste a transcript, or add the survey and pictures first.'); return; }
+  var heard = G.parseScript(text);
+  // keep anything the estimator typed on the summary screen
+  var v = {}, src = {};
+  Object.keys(job.v).forEach(function(k){ if(job.src[k]==='typed'){ v[k]=job.v[k]; src[k]='typed'; } });
+  Object.keys(heard.v).forEach(function(k){ if(src[k]!=='typed'){ v[k]=heard.v[k]; src[k]=heard.src[k]; } });
+  if(isBlank(v.wireMethod)){ v.wireMethod=G.defaultMethod(v); src.wireMethod='rule'; }
+  if(isBlank(v.wireMat)){ v.wireMat='AL'; src.wireMat='rule'; }
+  job.v=v; job.src=src; job.aiFlags=[]; job.confirmed=false; $('packageCard').style.display='none';
+  var key=getKey();
+  if(key && (photos.length || survey || text)){
+    if(navigator.onLine===false){ setStatus('err','Offline — used the narration only. Read it again with signal to add the survey and pictures.'); }
+    else {
+      $('readBtn').disabled=true; setStatus('busy','Reading the survey, panel schedules and nameplates…');
+      try{ await aiRead(text); setStatus(null); }
+      catch(err){ setStatus('err','AI read failed ('+(err&&err.message||'network')+'). The summary below is from the narration only.'); }
+      $('readBtn').disabled=false;
+    }
+  } else if (!key && (photos.length || survey)) setStatus('info','No AI key — the summary is from the narration only. Add a key under AI setup to read the survey and pictures.');
+  else setStatus(null);
+  saveJob(); renderSummary();
+  $('summaryCard').scrollIntoView({behavior:'smooth',block:'start'});
+}
+
+function aiPrompt(){
+  var lines = G.FIELDS.map(function(f){ return '- '+f.key+' ('+f.label+')'+(f.options?': one of '+f.options.filter(Boolean).join(' | '):(f.type==='num'?': number':'')); });
+  return "You read a standby-generator site visit for Always On Generators (Florida). Inputs: the estimator's narrated walk-through (keyed to a script), "+
+  "what a local parser already heard, the site survey, and still pictures (panels with covers off, panel schedules, nameplates of air handlers / condensers / big loads).\n"+
+  "Return STRICT JSON only: {\"fields\":{key:value}, \"flags\":[string]}.\n"+
+  "Only include a field you can actually read or hear. Never guess a measurement. Use these keys:\n"+lines.join('\n')+"\n"+
+  "ahu1..ahu4: write like \"3 ton / 8 kW\" from condenser tonnage and air-handler strip-heat nameplates. sqft, floodZone, bfe, propLineFt, easement: from the survey. "+
+  "meterType: from the meter / main breaker picture. In flags, list anything unreadable, anything you are unsure of, and anything that often causes trouble "+
+  "(AC units, hose bibs, windows, gas meter near the generator, panel brand recalls).";
+}
+async function aiRead(text){
+  var content=[];
+  if(survey){ if(survey.kind==='pdf') content.push({type:'document',source:{type:'base64',media_type:'application/pdf',data:survey.b64}}); else content.push({type:'image',source:{type:'base64',media_type:survey.media,data:survey.b64}}); }
+  photos.forEach(function(p){ content.push({type:'image',source:{type:'base64',media_type:p.media,data:p.b64}}); });
+  content.push({type:'text',text:'Transcript:\n'+(text||'(none)')+'\n\nAlready heard:\n'+JSON.stringify(job.v)+'\n\nReturn the JSON.'});
+  var r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
+    headers:{'content-type':'application/json','x-api-key':getKey(),'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+    body:JSON.stringify({model:getModel(),max_tokens:3000,system:aiPrompt(),messages:[{role:'user',content:content}]})});
+  var j=await r.json().catch(function(){return null;});
+  if(!r.ok) throw new Error((j&&j.error&&j.error.message)||('HTTP '+r.status));
+  var txt=(j&&j.content||[]).map(function(c){return c.text||'';}).join('');
+  var data=parseJSON(txt); if(!data) throw new Error('unexpected reply');
+  var known={}; G.FIELDS.forEach(function(f){ known[f.key]=f; });
+  Object.keys(data.fields||{}).forEach(function(k){
+    var f=known[k], val=data.fields[k]; if(!f || val==null || val==='') return;
+    if(f.options && f.options.indexOf(String(val))<0) return;
+    if(job.src[k]==='typed') return;
+    if(job.src[k]==='heard'){ if(String(job.v[k]).toLowerCase()!==String(val).toLowerCase()) job.aiFlags.push(f.label+': heard “'+job.v[k]+'”, pictures/survey say “'+val+'”.'); return; }
+    job.v[k]= f.type==='num' ? (parseFloat(val)||val) : val; job.src[k]='ai';
+  });
+  (data.flags||[]).forEach(function(s){ if(typeof s==='string') job.aiFlags.push(s); });
+}
+function parseJSON(t){ if(!t) return null; var s=t.trim().replace(/^```(?:json)?/i,'').replace(/```$/,'').trim();
+  try{return JSON.parse(s);}catch(e){} var a=s.indexOf('{'),b=s.lastIndexOf('}'); if(a>=0&&b>a){ try{return JSON.parse(s.slice(a,b+1));}catch(e){} } return null; }
+
+/* ---------- summary screen ---------- */
+function srcLabel(s){ return {heard:'heard',ai:'AI read',rule:'rule',typed:'typed'}[s]||''; }
+function renderSummary(){
+  $('summaryCard').style.display='';
+  var groups={}, order=[];
+  G.FIELDS.forEach(function(f){ if(!groups[f.group]){groups[f.group]=[];order.push(f.group);} groups[f.group].push(f); });
+  var lp = job.v.fuel==='lp', ng = job.v.fuel==='ng', kohler = job.v.genBrand==='Kohler';
+  var h='';
+  order.forEach(function(g){
+    if (g==='Kohler' && !kohler) return;
+    var list=groups[g].filter(function(f){
+      if(/^tank|^dome$|^teeHouse$|^gph$/.test(f.key) && ng) return false;
+      if(/^ngMeter/.test(f.key) && lp) return false;
+      return true; });
+    var miss=list.filter(function(f){ return G.REQUIRED.indexOf(f.key)>=0 && isBlank(job.v[f.key]); }).length;
+    var filled=list.filter(function(f){ return !isBlank(job.v[f.key]); }).length;
+    h+='<details class="grp"'+(miss||g==='Job'||g==='Contract'?' open':'')+'><summary>'+esc(g)+'<span class="cnt">'+filled+'/'+list.length+(miss?' · '+miss+' missing':'')+'</span></summary>';
+    list.forEach(function(f){
+      var val=job.v[f.key], s=job.src[f.key], req=G.REQUIRED.indexOf(f.key)>=0, blank=isBlank(val);
+      var cls='frow'+(req?' req':'')+(req&&blank?' missing':'')+(s==='ai'?' ai':'');
+      var input;
+      if(f.options){ var opts=f.options.slice(); if(opts[0]!=='') opts.unshift('');
+        input='<select data-k="'+f.key+'" aria-label="'+esc(f.label)+'">'+opts.map(function(o){ return '<option value="'+esc(o)+'"'+(String(val==null?'':val)===o?' selected':'')+'>'+esc(o||'—')+'</option>'; }).join('')+'</select>'; }
+      else input='<input type="'+(f.type==='num'?'text':'text')+'"'+(f.type==='num'?' inputmode="decimal"':'')+' data-k="'+f.key+'" value="'+esc(val==null?'':val)+'" aria-label="'+esc(f.label)+'">';
+      h+='<div class="'+cls+'"><div class="fl">'+esc(f.label)+'</div>'+input+'<span class="src '+(blank?(req?'missing':''):(s||''))+'">'+(blank?(req?'missing':'—'):srcLabel(s))+'</span></div>';
+    });
+    h+='</details>';
+  });
+  $('fieldGroups').innerHTML=h;
+  $('fieldGroups').querySelectorAll('[data-k]').forEach(function(el){
+    el.addEventListener('change', function(){
+      var k=el.dataset.k, f=G.FIELDS.filter(function(x){return x.key===k;})[0], val=el.value.trim();
+      if(val===''){ delete job.v[k]; delete job.src[k]; } else { job.v[k]= f.type==='num' && isFinite(+val) ? +val : val; job.src[k]='typed'; }
+      job.confirmed=false; $('packageCard').style.display='none'; saveJob();
+      var row=el.closest('.frow'), b=row.querySelector('.src'), req=G.REQUIRED.indexOf(k)>=0;
+      row.classList.remove('ai'); row.classList.toggle('missing', req && val==='');
+      b.className='src '+(val===''?(req?'missing':''):'typed'); b.textContent= val===''?(req?'missing':'—'):'typed';
+      if(k==='fuel'||k==='genBrand') renderSummary(); else renderFlags();
+    });
+  });
+  renderFlags();
+}
+function isBlank(x){ return x===undefined||x===null||String(x).trim()===''; }
+function summaryFlags(){
+  var out=[], v=job.v;
+  G.REQUIRED.forEach(function(k){ if(isBlank(v[k])){ var f=G.FIELDS.filter(function(x){return x.key===k;})[0]; out.push({cls:'bad',t:'Missing: '+f.label}); } });
+  var ai=Object.keys(job.src).filter(function(k){return job.src[k]==='ai';});
+  if(ai.length) out.push({cls:'ai',t:ai.length+' value'+(ai.length>1?'s were':' was')+' read by AI from the survey or pictures — check the blue rows.'});
+  job.aiFlags.forEach(function(s){ out.push({cls:'ai',t:s}); });
+  if(v.fuel==='lp' && isBlank(v.tankGal)) out.push({cls:'bad',t:'Propane job with no tank size.'});
+  if(v.workspace && v.workspace!=='clear') out.push({cls:'',t:'Under the meter: '+v.workspace+' — often causes trouble.'});
+  if(isBlank(v.grounding)) out.push({cls:'',t:'Grounding (Ufer or rods) not heard — the riser picker defaults to rods.'});
+  if(v.fuel==='lp' && v.tankPlace==='UG' && isBlank(v.dome)) out.push({cls:'',t:'Underground tank: dome type not heard (concrete or standard).'});
+  if(!isBlank(v.floodZone) && v.floodZone!=='no' && isBlank(v.gradeElev)) out.push({cls:'',t:'Flood zone with no grade elevation at the generator spot — needed for the stand height.'});
+  if(isBlank(v.windowFt) && isBlank(v.doorFt)) out.push({cls:'',t:'Distances from the generator to windows and doors weren’t heard — tape them.'});
+  return out;
+}
+function renderFlags(){ $('flagList').innerHTML = summaryFlags().map(function(f){ return '<li class="'+f.cls+'">'+esc(f.t)+'</li>'; }).join(''); }
+
+function confirmSummary(){
+  var miss=G.REQUIRED.filter(function(k){ return isBlank(job.v[k]); });
+  if(miss.length){ setStatus('err','Fill the missing items first: '+miss.map(function(k){ return G.FIELDS.filter(function(f){return f.key===k;})[0].label; }).join(', ')+'.', $('confirmStatus')); return; }
+  setStatus(null,null,$('confirmStatus'));
+  job.confirmed=true; job.confirmedAt=Date.now(); job.layout=''; job.kwDrawing=''; saveJob(); buildPackage();
+  $('packageCard').scrollIntoView({behavior:'smooth',block:'start'});
+}
+
+/* ---------- package ---------- */
+var pkg = { lc:null, checks:[], iso:null, wire:null, picks:null, layouts:[] };
+async function buildPackage(){
+  if(!(await sheetReady)) return;
+  $('packageCard').style.display='';
+  var v=job.v;
+  pkg.checks=G.codeChecks(v); pkg.iso=G.isoPick(v); pkg.wire=G.wireFor(v); pkg.sw=G.switchFor(v); pkg.gas=G.gasLegs(v); pkg.spec=G.specFor(v);
+  renderGen(); renderChecks(); renderGas();
+  await loadLayouts(); renderPicks();
+  runLoadCalc();
+}
+function kv(rows){ return '<div class="kv">'+rows.filter(function(r){return r[1]!==''&&r[1]!=null;}).map(function(r){ return '<div>'+esc(r[0])+'</div><div>'+r[1]+'</div>'; }).join('')+'</div>'; }
+function badge(t){ return '<span class="r confirm">'+esc(t)+'</span> '; }
+function renderGen(){
+  var v=job.v, w=pkg.wire, sw=pkg.sw, sp=pkg.spec, btu=G.fullLoadBtu(v);
+  $('genOut').innerHTML = kv([
+    ['Generator', esc([v.genBrand, sp?sp.model:(v.genModel!==v.genBrand?v.genModel:''), v.genKw?v.genKw+' kW':'', v.cooling?v.cooling+'-cooled':'', v.fuel==='lp'?'propane':v.fuel==='ng'?'natural gas':''].filter(Boolean).join(' · '))+(sp?'<small style="display:block;color:var(--text2)">Product specs · row '+sp.row+(sp.notes?' — '+esc(sp.notes):'')+'</small>':'')],
+    ['Switches', (sw.needsSheet?badge('check'):'')+esc(sw.text)+(sw.alt310_12?'<small style="display:block;color:var(--text2)">or '+esc(sw.alt310_12)+'</small>':'')+(sw.src?'<small style="display:block;color:var(--text2)">'+esc(sw.src)+'</small>':'')],
+    ['Generator wire', (w.needsSheet?badge('check'):'')+esc(w.text)+(w.genproNote?'<small style="display:block">'+esc(w.genproNote)+'</small>':'')+(w.src?'<small style="display:block;color:var(--text2)">'+esc(w.src)+'</small>':'')],
+    ['Voltage drop', w.drop!=null?esc(w.drop.toFixed(1)+'% at '+(v.runFt||0)+' ft'+(+v.runFt>200?' (over 200 ft: must be under 3%)':' (200 ft or less: standard sizes)')):''],
+    ['Pass-through', +v.swCount===2?esc(G.passThrough(v.genKw)+' between the switches'):''],
+    ['Full-load Btu/hr', btu?esc(btu.toLocaleString()+(v.fuel==='lp'?' (gal/hr × 91,500)':' (cfh × 1,000)')):(v.fuel?badge('check')+'not on Product specs — enter gal/hr on the summary':'')],
+    ['Pad / stand', esc(G.padFor(v).pad+' — '+G.padFor(v).note)],
+    ['Load-shed', v.lmModules?esc(v.lmModules+' module'+(v.lmModules>1?'s':'')+(v.managedLoads?' · '+v.managedLoads:'')):'']
+  ]);
+}
+function chkRow(c){
+  var lbl={pass:'pass',warn:'fix',confirm:'confirm',cant:'can\'t check',info:'note'}[c.result];
+  return '<div class="chk"><span class="r '+c.result+'">'+lbl+'</span><div><b>'+esc(c.area)+'</b> · '+esc(c.rule)+(c.found?'<small><b>'+esc(c.found)+'</b></small>':'')+'<small>'+esc(c.detail)+'</small><small>'+esc(c.src)+' · Code checks row '+c.row+'</small></div></div>'; }
+function renderChecks(){
+  var c=pkg.checks, top=c.filter(function(x){return x.result==='warn'||x.result==='cant'||x.result==='pass';}), conf=c.filter(function(x){return x.result==='confirm';}), info=c.filter(function(x){return x.result==='info';});
+  var areas=G.areasFor(job.v);
+  $('checksOut').innerHTML = (areas.length?'':'<div class="gate">No city/county rows matched “'+esc(job.v.jurisdiction||'')+'” — only the statewide, NFPA, NEC and company rules ran.</div>')+
+    top.map(chkRow).join('')+
+    '<details class="grp"><summary>Confirm on site<span class="cnt">'+conf.length+'</span></summary><div style="padding:8px">'+conf.map(chkRow).join('')+'</div></details>'+
+    '<details class="grp"><summary>Notes<span class="cnt">'+info.length+'</span></summary><div style="padding:8px">'+info.map(chkRow).join('')+'</div></details>';
+}
+function renderGas(){
+  var v=job.v, iso=pkg.iso, g=pkg.gas;
+  if(!v.fuel){ $('gasOut').innerHTML='<div class="hint">No fuel on the summary.</div>'; return; }
+  var route=[v.gasPolyFt?v.gasPolyFt+' ft underground poly':'', v.gasRigidFt?v.gasRigidFt+' ft rigid':'', v.gasCsstFt?v.gasCsstFt+' ft CSST attic':''].filter(Boolean).join(' · ');
+  var legs=(g.legs||[]).map(function(l){ return esc(l.leg)+': <b>'+esc(l.size||'?')+'</b>'+(l.note?' <small style="color:var(--text2)">'+esc(l.note)+'</small>':''); }).join('<br>');
+  var meter='';
+  if(v.fuel==='ng' && v.ngMeterCfh){ var cfh=Math.round((g.gen||0)/1000)+G.applianceBtu(v.existingAppliances,false).reduce(function(s,a){return s+a.btu/1000;},0); meter=esc(cfh+' cfh needed vs '+v.ngMeterCfh+' cfh meter'+(cfh>v.ngMeterCfh?' — OVER: request a meter upgrade':''))+' <small style="color:var(--text2)">(Code checks row 116 is still Draft)</small>'; }
+  $('gasOut').innerHTML = kv([
+    ['Gas isometric', iso.name?'<span class="mono">'+esc(iso.name)+'</span>':badge('pick')+esc(iso.notes.join(' '))],
+    ['Route', esc(route||'—')+(v.gasNineties?' · '+esc(v.gasNineties)+' nineties':'')],
+    ['Load', g.load?esc(g.load.toLocaleString()+' Btu/hr'+(g.apps&&g.apps.length?' (gen + '+g.apps.map(function(a){return a.name;}).join(', ')+')':'')):''],
+    ['Pipe sizes', legs||esc(g.note||'')],
+    ['Tank', v.fuel==='lp'?esc([v.tankNew, (v.tankCount>1?v.tankCount+' × ':'')+(v.tankGal||'?')+' gal', v.tankPlace, v.dome?v.dome+' dome':''].filter(Boolean).join(' · ')):''],
+    ['NG meter', meter],
+    ['Notes', esc(iso.notes.join(' '))]
+  ]) + '<div id="isoFlags"></div><div class="btnrow"><button class="btn secondary small" onclick="viewIso()">📄 Open gas iso (filled in)</button></div>';
+  if(iso.name) isoSlots().then(function(all){ var f=G.isoFill(job.v, all[iso.name]); var fl=f.flags;
+    $('isoFlags').innerHTML='<div class="hint">Writes on the iso: '+esc(f.edits.map(function(e){ return e.text; }).join(' · ')||'nothing')+'</div>'+(fl.length?'<ul class="flags">'+fl.map(function(x){return '<li>'+esc(x)+'</li>';}).join('')+'</ul>':''); })
+    .catch(function(){ $('isoFlags').innerHTML='<div class="hint">Iso fill-in spots not loaded (isos/slots.json).</div>'; });
+}
+var _isoSlots=null;
+function isoSlots(){ if(!_isoSlots) _isoSlots=fetch('../isos/slots.json').then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); }).catch(function(e){ _isoSlots=null; throw e; }); return _isoSlots; }
+// Write a fill plan onto a PDF: white out each spot and print the new text in the same place,
+// wrapped to the spot's width and shrunk (to 6 pt at the least) to fit the lines the original used.
+async function overlay(raw, plan){
+  var P=PDFLib, doc=await P.PDFDocument.load(raw), page=doc.getPages()[0];
+  var F={}; for (var k of ['Helvetica','HelveticaBold','TimesRoman','TimesRomanBold']) F[k]=await doc.embedFont(P.StandardFonts[k]);
+  plan.edits.forEach(function(e){
+    var sl=e.slot, f=F[(sl.serif?'TimesRoman':'Helvetica')+(sl.bold?'Bold':'')], t=ascii(e.text), size=sl.size, maxW=sl.kind==='address'?Math.max(sl.w*3,300):sl.w, lines;
+    function wrap(sz){ var out=[], cur=''; t.split(' ').forEach(function(wd){ var tt=cur?cur+' '+wd:wd; if(cur && f.widthOfTextAtSize(tt,sz)>maxW){ out.push(cur); cur=wd; } else cur=tt; }); out.push(cur); return out; }
+    var maxLines=Math.max(1, sl.lines||1);
+    lines=wrap(size); while((lines.length>maxLines || lines.some(function(l){return f.widthOfTextAtSize(l,size)>maxW;})) && size>6){ size-=0.25; lines=wrap(size); }
+    var lead=(sl.lead||sl.size*1.2)*(size/sl.size), top=sl.y+sl.h;   // sl.y = bottom of the original block
+    var wd=Math.max(sl.w, Math.max.apply(null, lines.map(function(l){return f.widthOfTextAtSize(l,size);})));
+    page.drawRectangle({x:sl.x-0.6, y:sl.y-0.8, width:wd+1.2, height:sl.h+1.6, color:P.rgb(1,1,1)});
+    lines.forEach(function(l,i){ page.drawText(l,{x:sl.x, y:top-sl.size+0.22*sl.size-(i*lead)-(sl.size-size)*0.2, size:size, font:f, color:P.rgb(0,0,0)}); });
+  });
+  return await doc.save();
+}
+// The iso PDF with the job's numbers written over the template's placeholders.
+async function isoBytes(){
+  var iso=pkg.iso; if(!iso||!iso.name) throw new Error('no gas iso picked');
+  if(!window.AOGIsos) throw new Error('iso reader not loaded');
+  if(!window.PDFLib) throw new Error('PDF library not loaded');
+  var raw=await AOGIsos.get(iso.name), all=await isoSlots();
+  return overlay(raw, G.isoFill(job.v, all[iso.name]));
+}
+async function viewIso(){
+  setStatus('busy','Filling in the gas iso…',$('pkgStatus'));
+  try{ var b=await isoBytes(); setStatus(null,null,$('pkgStatus')); window.open(URL.createObjectURL(new Blob([b],{type:'application/pdf'})),'_blank'); }
+  catch(e){ setStatus('err', /not found|404/.test(e.message)?'The iso packs aren’t on the hub yet — upload the isos/ folder.':'Couldn’t open the gas iso: '+e.message, $('pkgStatus')); }
+}
+
+async function loadLayouts(){
+  if(pkg.layouts.length) return populateRiser();
+  try{ var r=await fetch((window.AOG_RISER_BASE||'../risers/')+'index.json'); if(!r.ok) throw 0; var idx=await r.json(); pkg.layouts=idx.layouts||[]; }
+  catch(e){ pkg.layouts=[]; }
+  populateRiser();
+}
+function populateRiser(){
+  var sel=$('riserLayout'), v=job.v;
+  if(!pkg.layouts.length){ sel.innerHTML='<option value="">Riser index not found</option>'; $('riserOut').textContent='Upload the risers/ folder (index.json + packs) to the hub.'; return; }
+  var ranked=G.riserRank(pkg.layouts, v);
+  var keep = job.layout && ranked.some(function(r){return r.layout===job.layout;}) ? job.layout : ranked[0].layout;
+  sel.innerHTML = ranked.map(function(r,i){ return '<option value="'+esc(r.layout)+'"'+(r.layout===keep?' selected':'')+'>'+(i===0?'★ ':'')+esc(r.layout)+'</option>'; }).join('');
+  $('riserGround').value = (job.layout ? job.grounding : v.grounding) || 'Rods';
+  riserChanged('init');
+}
+function riserChanged(from){
+  var sel=$('riserLayout'), v=job.v, lay=pkg.layouts.filter(function(l){return l.layout===sel.value;})[0];
+  if(!lay) return;
+  var kws=[]; lay.files.forEach(function(f){ var k=+(/^(\d+)kW/.exec(f)||[])[1]; if(k && kws.indexOf(k)<0) kws.push(k); }); kws.sort(function(a,b){return a-b;});
+  function near(want){ return kws.indexOf(want)>=0 ? want : (kws.filter(function(k){return k>=want;})[0] || kws[kws.length-1]); }
+  var curKw;
+  if(from==='kw' || from==='ground') curKw = near(+$('riserKw').value);
+  else if(from==='init' && job.kwDrawing) curKw = near(+job.kwDrawing);
+  else curKw = near(+v.genKw);
+  $('riserKw').innerHTML = kws.map(function(k){ return '<option value="'+k+'"'+(k===curKw?' selected':'')+'>'+k+' kW</option>'; }).join('');
+  job.layout=sel.value; job.grounding=$('riserGround').value; job.kwDrawing=$('riserKw').value; saveJob();
+  var file=G.riserFile(job.layout, job.kwDrawing, job.grounding), p=G.layoutParts(job.layout), notes=[];
+  if(+job.kwDrawing!==+v.genKw) notes.push('No '+v.genKw+' kW drawing for this layout — showing '+job.kwDrawing+' kW.');
+  notes=notes.concat(G.riserNotes(v, job.layout));
+  if(p.template) notes.push('Pick-list template: '+(p.templateNote||p.template)+'.');
+  var best = sel.selectedIndex===0;
+  $('riserOut').innerHTML = '<span class="mono">'+esc(file)+'.pdf</span><br>'+(best?'Picked by GenPack from what was heard — confirm the layout. ':'')+esc(notes.join(' '))+'<div id="riserFill"></div>';
+  riserSlots().then(function(all){ var f=G.riserFill(job.v, all[file]);
+    $('riserFill').innerHTML='<div style="margin-top:6px">Writes on the riser: '+esc(f.edits.map(function(e){return e.text;}).join(' · ')||'nothing')+'</div>'+(f.flags.length?'<ul class="flags">'+f.flags.map(function(x){return '<li>'+esc(x)+'</li>';}).join('')+'</ul>':''); })
+    .catch(function(){});
+  renderPicks();
+}
+function renderPicks(){
+  var pl=G.pickList(job.v,{layout:job.layout}); pkg.picks=pl;
+  function rows(list){ var order=[]; list.forEach(function(l){ if(order.indexOf(l.section)<0) order.push(l.section); });
+    list=list.slice().sort(function(a,b){ return order.indexOf(a.section)-order.indexOf(b.section); });
+    var sec=''; return list.map(function(l){ var h=''; if(l.section!==sec){ sec=l.section; h='<tr class="sech"><td colspan="3">'+esc(sec)+'</td></tr>'; }
+    return h+'<tr class="'+(l.flag?'flag':'')+'"><td class="q">'+esc(l.qty)+(l.unit?' '+esc(l.unit):'')+'</td><td class="mono" style="white-space:nowrap">'+esc(l.size||'')+'</td><td>'+(l.flag?badge('check'):'')+esc(l.part)+(l.note?'<small>'+esc(l.note)+'</small>':'')+'<small>'+esc(l.src||'')+'</small></td></tr>'; }).join(''); }
+  $('pickOut').innerHTML = (pl.flags.length?'<ul class="flags">'+pl.flags.map(function(f){return '<li>'+esc(f)+'</li>';}).join('')+'</ul>':'')+
+    '<div class="lbl" style="margin-top:4px">⚡ Electrical — '+esc(pl.template||'no template')+'</div><table class="pl">'+rows(pl.electrical)+'</table>'+
+    (pl.gas.length?'<div class="lbl" style="margin-top:12px">🔥 Gas — Gas run template</div><table class="pl">'+rows(pl.gas)+'</table>':'')+
+    (pl.info.length?'<div class="hint"><b>Not on the pick list:</b> '+esc(pl.info.join(' · '))+'</div>':'');
+}
+
+/* Load calc: run the hub's own calculator in a hidden frame (it never saves from here). */
+function runLoadCalc(){
+  var fr=$('lcFrame'); pkg.lc=null;
+  $('lcOut').innerHTML='<div class="status"><span class="spin"></span><span>Running the load calculator…</span></div>';
+  fr.onload=function(){
+    setTimeout(function(){
+      try{
+        var w=fr.contentWindow, d=fr.contentDocument;
+        if(!w.AOGFill) throw new Error('fill helper missing');
+        var missed=w.AOGFill.apply(d, G.opsLoadCalc(job.v));
+        if(typeof w.calc==='function') w.calc();
+        var t=function(id){ var e=d.getElementById(id); return e?(e.textContent||'').trim():''; };
+        pkg.lc={ gen:t('s_gen'), dem:t('s_dem'), amps:t('s_amps'), svc:t('s_svc'), neut:t('s_neut'), feed:t('s_feed'), nwire:t('s_nwire'), egc:t('s_egc'), gec:t('s_gec'), missed:missed.length };
+        renderLC();
+      }catch(e){ $('lcOut').innerHTML='<div class="err">Couldn’t run the load calculator here ('+esc(e.message)+'). Use “Load Calc” below to open it filled in.</div>'; }
+    }, 500);
+  };
+  fr.src='../load-calcs/?genpack=preview&t='+Date.now();
+}
+function renderLC(){
+  var lc=pkg.lc, v=job.v, minKw=+(/(\d+)\s*KW/i.exec(lc.gen)||[])[1]||0;
+  // What the calculator ran on its own defaults because the walk-through didn't give it.
+  var dflt=[]; if(isBlank(v.sqft)) dflt.push('house sq ft (3,000)'); if(isBlank(v.ahu1)) dflt.push('AHU tonnage / strip heat (one 3 ton, 8 kW)');
+  var warn = minKw && +v.genKw && +v.genKw < minKw;
+  var h='<div class="lcres">'+[['Min. generator',lc.gen],['Demand VA',lc.dem],['Amps',lc.amps],['Service',lc.svc+' A'],['Feeder',lc.feed],['Neutral',lc.nwire],['EGC',lc.egc],['GEC',lc.gec]]
+    .map(function(x){ return '<div><span>'+esc(x[0])+'</span><b>'+esc(x[1]||'—')+'</b></div>'; }).join('')+'</div>';
+  if(dflt.length) h+='<div class="gate" style="margin-top:10px">Ran on the calculator\'s defaults for: '+esc(dflt.join(', '))+'. Add them on the summary (or read the panel schedules and nameplates with AI) before trusting the minimum.</div>';
+  if(warn) h+= dflt.length ? '<div class="hint">Contract is '+esc(v.genKw)+' kW vs. '+esc(lc.gen)+' on defaults — recheck once the real loads are in.</div>'
+                           : '<div class="err">Contract generator is '+esc(v.genKw)+' kW but the load calc minimum is '+esc(lc.gen)+'. Check the managed loads or the contract.</div>';
+  h+='<div class="hint">Default appliance ratings from the calculator unless nameplates were read. Elevators and breaker-based cooking ratings run high — fix them from nameplates in the Load Calc.</div>';
+  $('lcOut').innerHTML=h;
+}
+
+/* ---------- send to a hub form ---------- */
+var FORM_KEYS = { 'site-visit':'aog_permitting_info_v1', 'pre-checklist':'aog-autosave', 'gas-install':'aog_gas_install_v1', 'elect-install':'aog_elec_form_v1', 'load-calcs':'aog_loadcalc_autosave_v1' };
+var FORM_NAMES = { 'site-visit':'Site Visit', 'pre-checklist':'Pre-Install Checklist', 'gas-install':'Gas Installation', 'elect-install':'Electrical Installation', 'load-calcs':'Load Calculation' };
+function opsFor(target){
+  var ctx={layout:job.layout, checks:pkg.checks};
+  return { 'site-visit':G.opsSiteVisit, 'pre-checklist':G.opsPreChecklist, 'gas-install':G.opsGasInstall, 'elect-install':G.opsElectInstall, 'load-calcs':G.opsLoadCalc }[target](job.v, ctx);
+}
+function sendTo(target){
+  if(!job.confirmed){ setStatus('err','Confirm the summary first.',$('pkgStatus')); return; }
+  confirmBox('Open the '+FORM_NAMES[target]+' filled in for '+(job.v.customer||'this job')+'? It replaces the '+FORM_NAMES[target]+' draft saved on this device.', 'FILL '+FORM_NAMES[target].toUpperCase(), 'Fill it').then(function(ok){
+    if(!ok) return;
+    try{
+      localStorage.removeItem(FORM_KEYS[target]);
+      localStorage.setItem('aog_genpack_fill', JSON.stringify({ target:target, ts:Date.now(), job:(job.v.customer||'')+(job.v.address?' · '+job.v.address:''), ops:opsFor(target) }));
+    }catch(e){ setStatus('err','Couldn’t hand off to the form (storage full?).',$('pkgStatus')); return; }
+    location.href='../'+target+'/';
+  });
+}
+
+/* ---------- riser PDF ---------- */
+var _riserSlots=null;
+function riserSlots(){ if(!_riserSlots) _riserSlots=fetch('../risers/slots.json').then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); }).catch(function(e){ _riserSlots=null; throw e; }); return _riserSlots; }
+// The riser with the address, the ASE wording and the sheet's generator-run sizes written on it.
+async function riserBytes(){
+  if(!window.AOGRisers) throw new Error('riser reader not loaded');
+  var name=G.riserFile(job.layout, job.kwDrawing, job.grounding), raw=await AOGRisers.get(name);
+  if(!window.PDFLib) return raw;
+  var all=await riserSlots().catch(function(){ return {}; });
+  return overlay(raw, G.riserFill(job.v, all[name]));
+}
+async function viewRiser(){
+  setStatus('busy','Opening the riser…',$('pkgStatus'));
+  try{ var b=await riserBytes(); var url=URL.createObjectURL(new Blob([b],{type:'application/pdf'})); setStatus(null,null,$('pkgStatus')); window.open(url,'_blank'); }
+  catch(e){ setStatus('err', /not found|404|No riser/.test(e.message) ? 'That riser pack isn’t on the hub yet — upload Eric’s risers/ folder.' : 'Couldn’t open the riser: '+e.message, $('pkgStatus')); }
+}
+
+/* ---------- package PDF ---------- */
+function ascii(s){ return String(s==null?'':s).replace(/[→]/g,'->').replace(/[✓]/g,'OK').replace(/[·•]/g,'-').replace(/[—–]/g,'-').replace(/[“”″]/g,'"').replace(/[‘’′]/g,"'").replace(/×/g,'x').replace(/≥/g,'>=').replace(/[^\x20-\x7E\xA0-\xFF]/g,''); }
+function summaryText(){
+  var v=job.v, L=[];
+  L.push('GENPACK - '+(v.customer||'')+' - '+(v.address||''));
+  L.push('Jurisdiction: '+(v.jurisdiction||'-')+'   Confirmed: '+new Date(job.confirmedAt||Date.now()).toLocaleString());
+  var si=G.sheetInfo(); if(si) L.push('Template sheet: '+si.source+' (converted '+si.built+', '+si.sha1+')');
+  L.push(''); L.push('SUMMARY');
+  G.FIELDS.forEach(function(f){ if(!isBlank(v[f.key])) L.push('  '+f.label+': '+v[f.key]+(job.src[f.key]==='ai'?'  [AI read]':'')); });
+  L.push(''); L.push('LOAD CALC');
+  if(pkg.lc) L.push('  Min gen '+pkg.lc.gen+' | demand '+pkg.lc.dem+' VA | '+pkg.lc.amps+' A | feeder '+pkg.lc.feed+' | neutral '+pkg.lc.nwire+' | EGC '+pkg.lc.egc+' | GEC '+pkg.lc.gec); else L.push('  (not run)');
+  L.push(''); L.push('SWITCHES: '+pkg.sw.text);
+  L.push('GENERATOR WIRE: '+pkg.wire.text);
+  var btu=G.fullLoadBtu(v); if(btu) L.push('FULL-LOAD: '+btu.toLocaleString()+' Btu/hr');
+  L.push(''); L.push('CODE CHECKS');
+  pkg.checks.filter(function(c){return c.result!=='info';}).forEach(function(c){ L.push('  ['+c.result.toUpperCase()+'] '+c.area+': '+c.rule+(c.found?' - '+c.found:'')+' (row '+c.row+')'); });
+  L.push(''); L.push('RISER: '+(job.layout?G.riserFile(job.layout, job.kwDrawing, job.grounding):'not picked'));
+  L.push(''); L.push('PICK LIST - ELECTRICAL');
+  function pl(l){ return '  '+l.qty+(l.unit?' '+l.unit:'')+'  '+(l.size?l.size+'  ':'')+l.part+(l.flag?'  [CHECK]':''); }
+  (pkg.picks?pkg.picks.electrical:[]).forEach(function(l){ L.push(pl(l)); });
+  if(pkg.picks && pkg.picks.gas.length){ L.push(''); L.push('PICK LIST - GAS'); pkg.picks.gas.forEach(function(l){ L.push(pl(l)); }); }
+  L.push(''); L.push('GAS ISO: '+(pkg.iso&&pkg.iso.name||'-')+(pkg.iso&&pkg.iso.notes.length?' - '+pkg.iso.notes.join(' '):''));
+  (pkg.gas&&pkg.gas.legs||[]).forEach(function(lg){ L.push('  '+lg.leg+': '+(lg.size||'?')+' ('+lg.ft+' ft)'); });
+  var fl=summaryFlags(); if(fl.length){ L.push(''); L.push('FLAGS'); fl.forEach(function(f){ L.push('  - '+f.t); }); }
+  return L.join('\n');
+}
+function copySummary(){ var t=ascii(summaryText()); if(navigator.clipboard) navigator.clipboard.writeText(t).then(function(){ setStatus('info','Summary copied.',$('pkgStatus')); setTimeout(function(){setStatus(null,null,$('pkgStatus'));},1600); }); }
+async function downloadPackage(){
+  if(!window.PDFLib){ setStatus('err','The PDF library hasn’t loaded — check the connection and try again.',$('pkgStatus')); return; }
+  setStatus('busy','Building the package PDF…',$('pkgStatus'));
+  try{
+    var P=PDFLib, doc=await P.PDFDocument.create(), font=await doc.embedFont(P.StandardFonts.Helvetica), bold=await doc.embedFont(P.StandardFonts.HelveticaBold);
+    var lines=ascii(summaryText()).split('\n'), page=null, y=0, W=612, H=792, M=40, size=9.5, lh=12.5;
+    function np(){ page=doc.addPage([W,H]); y=H-M; }
+    np();
+    lines.forEach(function(line, i){
+      var isHead = i===0 || /^[A-Z][A-Z \-]+(:|$)/.test(line) && !/^\s/.test(line);
+      var f = isHead?bold:font, s = i===0?13:size;
+      // wrap
+      var words=line.split(' '), cur='', out=[], indent=(/^\s+/.exec(line)||[''])[0];
+      words.forEach(function(w){ var t=cur?cur+' '+w:w; if(f.widthOfTextAtSize(t,s)>W-2*M){ out.push(cur); cur=indent+'    '+w; } else cur=t; });
+      out.push(cur);
+      out.forEach(function(t){ if(y<M+lh){ np(); } page.drawText(t,{x:M,y:y,size:s,font:f}); y-=(i===0?lh+6:lh); });
+    });
+    // append the riser drawing when the pack is on the hub
+    try{ var rb=await riserBytes(); var rd=await P.PDFDocument.load(rb); var pages=await doc.copyPages(rd, rd.getPageIndices()); pages.forEach(function(p){ doc.addPage(p); }); }
+    catch(e){ np(); page.drawText(ascii('Riser drawing not attached: '+(job.layout?G.riserFile(job.layout, job.kwDrawing, job.grounding):'no layout')+' - pack not on the hub yet.'),{x:M,y:y,size:size,font:font}); }
+    if(job.v.fuel){ try{ var ib=await isoBytes(); var idoc=await P.PDFDocument.load(ib); (await doc.copyPages(idoc, idoc.getPageIndices())).forEach(function(p){ doc.addPage(p); }); }
+      catch(e){ np(); page.drawText(ascii('Gas iso not attached: '+(pkg.iso&&pkg.iso.name||'none picked')+' - '+e.message),{x:M,y:y,size:size,font:font}); } }
+    doc.setTitle('GenPack - '+ascii(job.v.customer||'job'));
+    doc.setKeywords(['AOGGENPACK1:'+btoa(unescape(encodeURIComponent(JSON.stringify({v:job.v,src:job.src,layout:job.layout,grounding:job.grounding,kw:job.kwDrawing}))))+':ENDAOGGENPACK']);
+    var bytes=await doc.save(), name='GenPack - '+ascii(job.v.customer||'job').replace(/[\\/:*?"<>|]/g,'')+'.pdf';
+    var a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'})); a.download=name; document.body.appendChild(a); a.click(); a.remove();
+    setStatus('info','Package PDF saved.',$('pkgStatus'));
+  }catch(e){ setStatus('err','Couldn’t build the PDF: '+e.message,$('pkgStatus')); }
+}
+
+var sheetReady = fetch('genpack-sheet.json').then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
+  .then(function(sh){ G.useSheet(sh); var m=sh.meta||{}; $('sheetGate').innerHTML='Built from Eric\'s template sheet (<b>'+esc(m.source||'sheet')+'</b>, converted '+esc(m.built||'')+'). Only lines marked Current go on the pick list; only signed-off code checks run. <b>Check</b> = count or confirm by hand.'; return true; })
+  .catch(function(e){ setStatus('err','Couldn’t load the GenPack template sheet ('+e.message+'). Reload with a connection once so it’s kept offline.'); return false; });
+sheetReady.then(loadJob);
+</script>
+<script src="../aog-footer.js"></script>
+</body>
+</html>

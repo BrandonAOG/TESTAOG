@@ -1807,6 +1807,7 @@ body.dark-mode .miscues-textarea {
 .pdf-btn-hidden { display: none !important; }
 </style>
 <script src="../update-banner.js"></script>
+<script src="../genpack-fill.js"></script>   <!-- GenPack hand-off: fills this form once when GenPack opens it -->
 </head>
 <body>
 
@@ -2111,8 +2112,13 @@ const NIPPLE_ROWS = [
 
 const MISC_ROWS = [
   {label:'Strapping & Cable', isHeader:true},
-  {label:'Yellow Met. Tape (Per FT)'},{label:'3/16 Galv. Cable (Per FT)'},
-  {label:'3/16 C-Bolt Clamp'},
+  {label:'Yellow Met. Tape (Per FT)'},
+  // Tank cable per GES 2027 (Eric, 12/9/26): nylon-coated steel 1/4" (250 gal),
+  // 5/16" (500 gal), 9/32" (1,000 gal), with U-bolt clamps. Replaced the
+  // retired 3/16 galv cable + C-bolt rows — see migrateGasRows() for old drafts.
+  {label:'Nylon-Coated Cable 1/4" (Per FT)'},{label:'Nylon-Coated Cable 5/16" (Per FT)'},
+  {label:'Nylon-Coated Cable 9/32" (Per FT)'},
+  {label:'U-Bolt Clamp 1/4"'},{label:'U-Bolt Clamp 5/16"'},
   {label:'¾" Galv. 2-Hole Straps'},{label:'½" Galv. 2-Hole Straps'},
   {label:'Galv. Minis'},
   {label:'Rigid Pipe Strut Clamp'},
@@ -2226,7 +2232,7 @@ const SAVE_KEY = 'aog_gas_install_v1';
 let saveTimer = null;
 
 function collectState() {
-  const d = { inputs: {}, numbers: {}, checks: {}, dates: {} };
+  const d = { inputs: {}, numbers: {}, checks: {}, dates: {}, __gasRows: 2 };
   document.querySelectorAll('input[type="text"], textarea').forEach((el, i) => {
     d.inputs['i' + i] = el.value;
   });
@@ -2241,8 +2247,33 @@ function collectState() {
   });
   return d;
 }
+/* v3.1.7: the two retired tank-cable rows (3/16 galv cable, 3/16 C-bolt clamp)
+   became five rows (nylon-coated cable 1/4" 5/16" 9/32", U-bolt clamp 1/4" 5/16").
+   Saved drafts and resumable PDFs key the number boxes by POSITION, so a draft
+   saved before that would land every later row three rows low. Re-key it:
+   old cable → nylon 1/4" row, old clamp → U-bolt 1/4" row, everything after +15. */
+function migrateGasRows(d) {
+  if (!d || d.__gasRows || !d.numbers) return d;
+  const all = Array.from(document.querySelectorAll('input[type="number"]'));
+  const row = Array.from(document.querySelectorAll('tr')).find(tr => tr.firstElementChild && tr.firstElementChild.textContent.trim() === 'Nylon-Coated Cable 1/4" (Per FT)');
+  if (!row) return d;
+  const K = all.indexOf(row.querySelector('input[type="number"]'));
+  if (K < 0) return d;
+  const out = {};
+  Object.keys(d.numbers).forEach(k => {
+    const i = +k.slice(1);
+    let j = i;
+    if (i >= K + 10) j = i + 15;            // rows after the old clamp row
+    else if (i >= K + 5) j = i + 10;        // old C-bolt clamp (K+5..K+9) → U-bolt 1/4" (K+15..K+19)
+    out['n' + j] = d.numbers[k];            // old cable (K..K+4) stays on the nylon 1/4" row
+  });
+  d.numbers = out;
+  d.__gasRows = 2;
+  return d;
+}
 function restoreState(d) {
   if (!d) return;
+  d = migrateGasRows(d);
   document.querySelectorAll('input[type="text"], textarea').forEach((el, i) => {
     if (d.inputs && d.inputs['i' + i] !== undefined) el.value = d.inputs['i' + i];
   });

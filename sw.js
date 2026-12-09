@@ -21,7 +21,7 @@
 // 52-file re-download. A literal prefix could not fix it either: 'aog-forms-v'
 // is itself a prefix of 'aog-forms-vTEST2.5.0', so public would still eat test.
 // The scope is different by construction, so this cannot collide.
-var CACHE_VERSION = 'v3.1.6';
+var CACHE_VERSION = 'v3.5.0';
 var CACHE_PREFIX  = 'aog-forms::' + self.registration.scope + '::';
 var CACHE_NAME    = CACHE_PREFIX + CACHE_VERSION;
 
@@ -76,10 +76,8 @@ var cacheProgress = { percent: 0, label: '', done: false };
 //  Keep each line short — one change per item.
 // ============================================================
 var CHANGELOG = [
-  '📋 SITE VISIT — the Other / Special box on page 1 now runs all the way down to the footer when printed or saved as a PDF, so there\'s room to draw.',
-  '🏛 PROPERTY LOOKUP — Sarasota County land still mapped under the old OUE-1 / OUE-2 districts now shows the district that replaced it (OUE or RE-1) and its setbacks.',
-  '📐 SITE ANNOTATOR — when a PDF\'s lettering is drawn as lines (common from AutoCAD), the scale is now read off the drawing itself: the written 1" = 30\' or the bar scale.',
-  '🧮 LOAD CALCS — on a computer, after ⤒ LOAD opens a job PDF, saving the PDF or image opens right in the folder that job came from.',
+  '📦 GENPACK (new, in Estimate) — narrate the walk-through and add the survey and pictures; confirm the one-screen summary, and it builds the install package from Eric\'s template sheet: load calc, switch and generator wire sizes, code checks for the job\'s city or county, riser, the layout\'s pick list, gas pipe sizes, and the riser and gas iso with the job\'s address and the sheet\'s sizes written on them. Then it fills Site Visit, Pre-Checklist, Gas Install, Elect Install and Load Calc. Replaces the old hidden Walkthrough tool.',
+  '🔥 GAS INSTALL — tank cable rows now read nylon-coated cable 1/4", 5/16", 9/32" and U-bolt clamps 1/4", 5/16" (GES 2027). Older drafts move to the new rows on their own.',
 ]
 //
 // ============================================================
@@ -105,7 +103,15 @@ var PRECACHE_URLS = [
   './aog-footer.js',
   './seasonal.js',
   './estimate/',
-  './walkthrough/',
+  './genpack/',
+  './genpack/genpack-rules.js',
+  './genpack/riser-pack.js',
+  './genpack/iso-pack.js',
+  './isos/slots.json',
+  './risers/slots.json',
+  './genpack/genpack-sheet.json',
+  './genpack-fill.js',
+  './risers/index.json',
   './maintenance/',
   './site-visit/',
   './gas-install/',
@@ -440,6 +446,16 @@ self.addEventListener('fetch', function(event) {
   // build gets a new filename and simply misses the cache once. Without this rule
   // they fell through to networkFirst and re-downloaded 5–11 MB per file on every
   // online visit even though a cached copy was sitting right there.
+  // GenPack riser index: small, and it says which riser packs are current, so it
+  // must come from the network when there is one (the packs it lists are versioned
+  // with ?v= and fall through to the cache-first data rule below).
+  // GenPack's template sheet (converted from Eric's .xlsx) has a fixed name too: always
+  // take a newer copy when online, so a re-converted sheet reaches phones right away.
+  if (isSameOrigin && /\/risers\/(index|slots)\.json$|\/isos\/(index|slots)\.json$|\/genpack\/genpack-sheet\.json$/i.test(url.pathname)) {
+    event.respondWith(networkFirst(request));
+    return;
+  }
+
   if (url.pathname.match(/\.(json|json\.gz|geojson)$/i)) {
     event.respondWith(cacheFirst(request, DATA_CACHE));   // survives releases — see DATA_CACHE
     return;

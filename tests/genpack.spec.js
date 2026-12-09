@@ -1,0 +1,370 @@
+// GenPack (v3.1.7): the walk-through parser, the rules it runs, the package screen,
+// and the hand-off that fills the hub forms. Fixtures come from Eric's kit (12/9/26).
+const { test, expect } = require('@playwright/test');
+const fs = require('fs'), path = require('path'), vm = require('vm');
+const { ROOT, open } = require('./helpers');
+const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
+
+function rules() {
+  const ctx = {}; vm.createContext(ctx);
+  vm.runInContext(read('genpack/genpack-rules.js'), ctx);
+  ctx.GenPack.useSheet(JSON.parse(read('genpack/genpack-sheet.json')));
+  return ctx.GenPack;
+}
+
+// The example walk-through from Eric's script (03_Walk-Through_Script.md), as spoken.
+const EXAMPLE = `Address 1234 Example Lane, Naples. Customer Smith. Jurisdiction City of Naples. HOA: yes.
+Generator Generac 26 kW, air-cooled. Fuel: propane. Tank: new, one 500 gallon, underground, standard dome. Switches: one 200 amp ASE. Load management: two modules.
+Service 200 amp. Panel Square D, inside the garage, same wall as the meter. Conduit from the meter to the panel goes up into the wall. Utility comes from the left side. Hose bib under the meter, about two feet to the right. Range electric, oven electric, dryer electric, water heater electric. Not on the schedule: hurricane shutters. Managed loads: both A/C units.
+Switch space thirty-two inches wide, forty inches tall, right of the meter. LB access clear.
+Generator spot: back of the house, exhaust facing along the wall. To the house wall eighteen inches. Nearest window six feet. Nearest door twelve feet. Soffit vent eight feet. AC units five feet. Gas meter none. Pool equipment fifteen feet. Property line twelve feet. Easement: none. Waterfront: no. Ground: grass. Flood zone: no.
+Wire run: underground, forty-five feet, two nineties. Crosses sidewalk.
+E-stop on the generator side of the garage wall, run ten feet.
+Tank spot in the side yard. To the house twelve feet. Property line ten feet. Nearest window or door fifteen feet. AC unit twenty feet. Sixty feet underground poly, two nineties.
+Note: side gate is locked, code with the homeowner. Sprinkler lines along the fence.
+End of walk-through.`;
+
+test.describe('rules (no browser)', () => {
+  test.beforeEach(({}, info) => test.skip(info.project.name !== 'desktop', 'node checks run once'));
+
+  test('spoken numbers become digits', () => {
+    const G = rules();
+    expect(G.wordsToDigits('forty-five feet')).toBe('45 feet');
+    expect(G.wordsToDigits('one 500 gallon')).toBe('1 500 gallon');
+    expect(G.wordsToDigits('one five hundred gallon')).toBe('1 500 gallon');
+    expect(G.wordsToDigits('two hundred amp service')).toBe('200 amp service');
+    expect(G.wordsToDigits('three and a half feet')).toBe('3.5 feet');
+    expect(G.wordsToDigits('one thousand gallon, 1,000 gallon')).toBe('1000 gallon, 1000 gallon');
+  });
+
+  test("Eric's example walk-through is read the way the script says", () => {
+    const G = rules(); const { v } = G.parseScript(EXAMPLE);
+    expect(v).toMatchObject({
+      address: '1234 Example Lane, Naples', customer: 'Smith', jurisdiction: 'City of Naples', hoa: 'yes',
+      genBrand: 'Generac', genKw: 26, cooling: 'air', fuel: 'lp',
+      tankNew: 'new', tankCount: 1, tankGal: '500', tankPlace: 'UG', dome: 'standard',
+      swCount: '1', swAmps: '200', swType: 'ASE', lmModules: 2, svcAmps: '200',
+      panelBrand: 'Square D', panelLoc: 'inside', meterConduit: 'wall', utilitySide: 'left', workspace: 'hose bib',
+      swWidth: 32, swHeight: 40, swSide: 'right', lbAccess: 'clear',
+      toHouseIn: 18, windowFt: 6, doorFt: 12, propLineFt: 12, easement: 'none',
+      runType: 'underground', runFt: 45, runNineties: 2, crosses: 'sidewalk', estopFt: 10,
+      tankToHouseFt: 12, tankPropLineFt: 10, gasPolyFt: 60, managedLoads: 'both A/C units', notOnSchedule: 'hurricane shutters'
+    });
+    // Eric: "pick gas isometric LP-15 (500 gal underground, standard dome) with 60 ft of poly"
+    expect(G.isoPick(v).name).toBe('AC LP-15 500g Underground Tank - Standard Dome - Underground Poly');
+    // "flag the hose bib under the meter and the City of Naples screening rule"
+    const checks = G.codeChecks(v);
+    expect(checks.some(c => c.result === 'warn' && /Working space/.test(c.rule) && /hose bib/.test(c.found))).toBe(true);
+    expect(checks.some(c => c.result === 'confirm' && c.area === 'City of Naples' && /^Screening$/.test(c.rule))).toBe(true);
+    // "size the Gen-Pro cable and conduit for 26 kW": Generator wire sizing → 1/0 AL → Gen-Pro 1/0 AL in 2"
+    const w = G.wireFor({ ...v, wireMethod: 'Gen-Pro', wireMat: 'AL' });
+    expect([w.genpro, w.conduit]).toEqual(['1/0 AL', '2"']);
+  });
+
+  test('Hideaway / Barfield fixtures run through the sheet: 28 kW LP, 500 gal underground tank', () => {
+    const G = rules();
+    const v = { genBrand: 'Generac', genKw: 28, cooling: 'air', fuel: 'lp', tankNew: 'new', tankGal: '500', tankPlace: 'UG', dome: 'standard', tankCount: 1,
+      runFt: 130, runType: 'underground', swCount: '2', swAmps: '200', svcAmps: '400', meterType: 'meter main',
+      jurisdiction: 'City of Marco Island', bfe: 8, gradeElev: 5, standFt: 5, toHouseIn: 18, windowFt: 5, doorFt: 8, tankToHouseFt: 12, tankPropLineFt: 15, gasPolyFt: 120 };
+    expect(G.fullLoadBtu(v)).toBe(363255);                                   // Product specs: 3.97 gal/hr × 91,500
+    const gp = G.wireFor({ ...v, wireMethod: 'Gen-Pro', wireMat: 'AL' });
+    expect([gp.genpro, gp.conduit, gp.breaker]).toEqual(['1/0 AL', '2"', '125 A']);   // Hideaway: Gen-Pro 1/0 AL in 2"
+    const cu = G.wireFor({ ...v, wireMethod: 'THHN', wireMat: 'CU' });
+    expect([cu.conductor, cu.egc, cu.conduit]).toEqual(['#1', '#6 CU', '1-1/2"']);    // Hideaway: 3-#1 CU + #6 CU ground
+    const gas = G.gasPickList(v).map(l => [l.qty, l.size, l.part].join(' | '));
+    expect(gas).toContain('2 | Nylon-coated stranded steel, 5/16" | Hold-down cable');
+    expect(gas).toContain('4 | Helical anchor | Helical anchor');
+    expect(gas).toContain('8 | 5/16" | U-bolt wire rope clamp');
+    expect(gas).toContain('1 | Magnesium | Sacrificial anode bag');
+    // 120 ft of poly is past the 10 psi PE table (the sheet keeps LP rows to 30-100 ft): flagged, not guessed
+    const poly = G.gasLegs(v).legs.find(l => /poly/.test(l.leg));
+    expect(poly.size).toBeNull();
+    const checks = G.codeChecks(v);
+    expect(checks.some(c => c.area === 'Marco Island' && /Yard encroachment/.test(c.rule))).toBe(true);
+    expect(checks.find(c => /^Openings in walls$/.test(c.rule)).result).toBe('pass');
+    expect(checks.find(c => /Building and property line/.test(c.rule) && /underground/.test(c.applies)).result).toBe('pass');
+    expect(checks.some(c => c.area === 'Collier County')).toBe(false);       // Marco Island is its own city
+  });
+
+  test('sheet values: switch sizing, Kohler, parallel 60 kW, long-run voltage drop, 1,000 gal tank', () => {
+    const G = rules();
+    const sw = G.switchFor({ swAmps: '200', swCount: '1' });
+    expect([sw.cu, sw.al, sw.meterConduit]).toEqual(['3/0', '4/0', '2"']);
+    const k = G.wireFor({ genBrand: 'Kohler', genKw: 20, wireMat: 'CU', fuel: 'lp' });
+    expect([k.breaker, k.conductor, k.conduit, k.control]).toEqual(['100 A', '#3', '1"', '3/4" PVC']);
+    const p60 = G.wireFor({ genBrand: 'Generac', genKw: 60, cooling: 'liquid', fuel: 'lp', wireMat: 'CU', runFt: 80 });
+    expect(p60.parallel).toBe(true);
+    expect(p60.text).toMatch(/2 parallel sets/);
+    const long = G.wireFor({ genBrand: 'Generac', genKw: 28, fuel: 'lp', wireMethod: 'THHN', wireMat: 'AL', runFt: 250, runType: 'underground' });
+    expect(long.drop).toBeGreaterThan(3);
+    expect(long.upsized && long.upsized.drop).toBeLessThan(3);
+    const big = G.gasPickList({ fuel: 'lp', tankNew: 'new', tankGal: '1000', tankPlace: 'UG', dome: 'concrete', tankCount: 1, genKw: 28, gasPolyFt: 40 });
+    const line = part => big.find(l => l.part === part);
+    expect(line('Hold-down cable').qty).toBe(6);
+    expect(line('Helical anchor').qty).toBe(12);
+    expect(line('U-bolt wire rope clamp').qty).toBe(24);
+  });
+
+  test('flood: Collier needs BFE + 1 ft at grade + stand', () => {
+    const G = rules();
+    const f = v => G.codeChecks({ jurisdiction: 'Collier County', ...v }).find(c => c.area === 'Collier County' && /Flood elevation/.test(c.rule)).result;
+    expect([f({ bfe: 8, gradeElev: 5, standFt: 5 }), f({ bfe: 10, gradeElev: 5, standFt: 3.5 }), f({ bfe: 10, floodZone: 'AE' })]).toEqual(['pass', 'warn', 'cant']);
+  });
+
+  test('pick list follows the layout\'s template, counts by the sheet\'s rules, and skips non-Current rows', () => {
+    const G = rules(), S = JSON.parse(read('genpack/genpack-sheet.json'));
+    const v = { genBrand: 'Generac', genKw: 26, cooling: 'air', fuel: 'lp', swCount: '2', swAmps: '200', svcAmps: '400', meterType: 'meter main', runType: 'underground', runFt: 45, runNineties: 4, estopFt: 10, wireMethod: 'Gen-Pro', wireMat: 'AL' };
+    const pl = G.pickList(v, { layout: '400A MM - 2 ATS inside - UG' });
+    expect(pl.template).toBe('ATS inside');
+    const per = pl.electrical.find(l => l.section === 'Base: per ATS (panel to switch)' && l.part === 'Male adapter');
+    expect(per.qty).toBe(8);                                                   // 4 per ATS × 2
+    const coup = pl.electrical.find(l => l.section === 'Run: Underground' && l.part === 'Coupling');
+    expect(coup.qty).toBe(8);                                                  // 4 + 2 per added 90 (4 heard − 2 in the template)
+    const sticks = pl.electrical.find(l => /PVC sticks/.test(l.part));
+    expect([sticks.qty, sticks.size]).toEqual([5, '2"']);
+    expect(pl.electrical.some(l => /^Run: (Attic|Above)/.test(l.section))).toBe(false);
+    expect(pl.electrical.find(l => l.section === 'Two-switch jobs: pass-through (G3)').size).toBe('1-1/4"');
+    const rows = new Set(S.templates['ATS inside'].lines.filter(l => l.status === 'Current').map(l => l.row));
+    for (const l of pl.electrical.filter(l => /^ATS inside · row /.test(l.src))) expect(rows.has(+l.src.split('row ')[1])).toBe(true);
+    const single = G.pickList({ ...v, swCount: '1', svcAmps: '200', meterType: 'standard meter' }, { layout: '200A Meter + SE ATS - UG' });
+    expect(single.template).toBe('ASE TS single');
+    expect(single.flags.join(' ')).toMatch(/marked Current/);
+  });
+
+  test('riser layouts rank against what was heard; file names match the packs', () => {
+    const G = rules(); const idx = JSON.parse(read('risers/index.json'));
+    expect(idx.count).toBe(1326);
+    const top = G.riserRank(idx.layouts, { svcAmps: '400', meterType: 'meter main', swCount: '2', meterConduit: 'wall', hasPool: 'no', panelLoc: 'inside' })[0];
+    expect(top.layout).toMatch(/^400A MM - 2 ATS/);
+    const jbox = G.riserRank(idx.layouts, { svcAmps: '200', meterType: 'standard meter', swCount: '1', meterConduit: 'underground' })[0];
+    expect(jbox.layout).toBe('200A Meter - J-box under meter - SE ATS - 1 panel');
+    const file = G.riserFile('200A MM - ATS inside - UG', 28, 'Rods');
+    expect(idx.layouts.some(l => l.files.includes(file))).toBe(true);
+  });
+
+  test('every gas iso GenPack can name is in Eric\'s 80-file list', () => {
+    const G = rules();
+    expect(G.isoList('AC').length).toBe(45);
+    expect(G.isoList('LC').length).toBe(35);
+    const cases = [
+      { fuel: 'ng', tieIn: '2 psi house line', genOnStand: 'yes' }, { fuel: 'ng', gasPolyFt: 40 }, { fuel: 'ng', gasRigidFt: 10, gasPolyFt: 30, gasOrder: 'rigid → poly' },
+      { fuel: 'ng', tieIn: 'attic CSST', gasCsstFt: 30, gasPolyFt: 20 }, { fuel: 'lp', tankNew: 'new', tankGal: '120', tankCount: 3, tankPlace: 'AG', gasPolyFt: 20 },
+      { fuel: 'lp', tankNew: 'new', tankGal: '1000', tankPlace: 'UG', dome: 'concrete' }, { fuel: 'lp', tankNew: 'existing', tankPlace: 'UG', tieIn: 'tee at existing riser' },
+      { fuel: 'lp', cooling: 'liquid', tankNew: 'new', tankGal: '500', tankPlace: 'AG', teeHouse: 'yes' }
+    ];
+    const names = cases.map(c => G.isoPick(c).name);
+    expect(names).toEqual([
+      'AC NG-02 Tie-In Existing 2psi House Line - Above-Ground Rigid - Gen on Stand',
+      'AC NG-06A Meter to Gen - All Underground Poly',
+      'AC NG-04 Above-Ground Rigid Wall Run to Underground Poly',
+      'AC CSST-03 NG Tee Into Existing 2psi CSST - Attic - Underground Poly to Gen',
+      'AC LP-01C 3x120g Above-Ground Tanks - Underground Poly',
+      'AC LP-13 1000g Underground Tank - Concrete Dome - Underground Poly',
+      'AC LP-18 Existing LP System - Underground Tank - Tee at Existing Riser w Existing Appliances - New Above-Ground Rigid',
+      'LC LP-05 500g Above-Ground Tank - Tee House + Gen - Underground Poly'
+    ]);
+    const list = read('genpack/genpack-rules.js');
+    expect(list).not.toMatch(/sk-ant-|x-api-key':\s*'/);
+  });
+
+  test('wiring: hub card, offline cache, form scripts, old Walkthrough gone', () => {
+    const hub = read('index.html'), sw = read('sw.js');
+    expect(hub).toContain('data-form="genpack"');
+    expect(hub).toContain("'genpack':'./genpack/'");
+    expect(hub.includes('walkthrough')).toBe(false);
+    expect(fs.existsSync(path.join(ROOT, 'walkthrough'))).toBe(false);
+    for (const u of ['./genpack/', './genpack/genpack-rules.js', './genpack/riser-pack.js', './genpack/iso-pack.js', './isos/slots.json', './risers/slots.json', './genpack/genpack-sheet.json', './genpack-fill.js', './risers/index.json']) expect(sw).toContain(`'${u}'`);
+    for (const f of ['site-visit', 'pre-checklist', 'gas-install', 'elect-install', 'load-calcs'])
+      expect((read(f + '/index.html').match(/<script src="\.\.\/genpack-fill\.js"><\/script>/g) || []).length, f).toBe(1);
+    new vm.Script(read('genpack-fill.js')); new vm.Script(read('genpack/riser-pack.js')); new vm.Script(read('genpack/iso-pack.js'));
+  });
+});
+
+/* ---------------------------------------------------------- in the browser */
+async function readExample(page) {
+  await page.evaluate(() => { try { localStorage.removeItem('aog_genpack_job_v1'); } catch (e) {} });
+  await page.reload(); await page.waitForTimeout(400);
+  await page.fill('#transcript', EXAMPLE);
+  await page.click('#readBtn');
+  await expect(page.locator('#summaryCard')).toBeVisible();
+}
+async function confirmJob(page) {
+  await page.selectOption('[data-k="meterType"]', 'meter main');
+  await page.click('#confirmBtn');
+  await expect(page.locator('#packageCard')).toBeVisible();
+  await expect(page.locator('#lcOut')).toContainText('Min. generator', { timeout: 15000 });
+}
+
+test('GenPack: read → summary → confirm → package', async ({ page }) => {
+  const errs = await open(page, '/genpack/');
+  expect(errs).toEqual([]);
+  await readExample(page);
+  // meter type isn't in the script: it's flagged missing and blocks the build
+  await expect(page.locator('#flagList')).toContainText('Missing: Meter type');
+  await page.click('#confirmBtn');
+  await expect(page.locator('#confirmStatus')).toContainText('Meter type');
+  await expect(page.locator('#packageCard')).toBeHidden();
+  await confirmJob(page);
+  await expect(page.locator('#checksOut')).toContainText('City of Naples · Screening');
+  await expect(page.locator('#gasOut')).toContainText('AC LP-15 500g Underground Tank');
+  await expect(page.locator('#riserLayout option').first()).toContainText('★ 200A MM - ATS inside - UG');
+  await expect(page.locator('#lcOut')).toContainText('calculator\'s defaults');
+  await expect(page.locator('#riserOut')).toContainText('26kW - 200A MM - ATS inside - UG');
+  await expect(page.locator('#pickOut')).toContainText('ATS inside');
+  await expect(page.locator('#genOut')).toContainText('Gen-Pro 1/0 AL');
+  await expect(page.locator('#sheetGate')).toContainText('converted');
+  // the hidden load-calc run never touched the real load-calc draft
+  expect(await page.evaluate(() => localStorage.getItem('aog_loadcalc_autosave_v1'))).toBeNull();
+  // the job survives a reload
+  await page.reload(); await page.waitForTimeout(600);
+  await expect(page.locator('#packageCard')).toBeVisible();
+  await expect(page.locator('[data-k="customer"]')).toHaveValue('Smith');
+});
+
+for (const [target, check] of [
+  ['site-visit', async page => {
+    await expect(page.locator('[data-field="customer-name"]')).toHaveValue('Smith');
+    await expect(page.locator('[data-field="job-address"]')).toHaveValue('1234 Example Lane, Naples');
+    expect(await page.evaluate(() => {
+      const row = [...document.querySelectorAll('.permit-row')].find(r => /Electric meter type/.test(r.textContent));
+      return [...row.querySelectorAll('input[type=checkbox]')].map(c => c.checked);
+    })).toEqual([false, true]);
+    expect(await page.evaluate(() => [...document.querySelectorAll('.permit-row')].find(r => /Gas piping length/.test(r.textContent)).querySelector('input[type=text]').value)).toBe('60');
+  }],
+  ['pre-checklist', async page => {
+    expect(await page.evaluate(() => [...document.querySelectorAll('.ts-options .check-item')].filter(c => c.querySelector('input').checked).map(c => c.textContent.trim()))).toEqual(['200A']);
+    expect(await page.evaluate(() => document.querySelector('.top-fields input').value)).toBe('Smith');
+  }],
+  ['gas-install', async page => {
+    expect(await page.evaluate(() => {
+      const r = [...document.querySelectorAll('tr')].find(tr => tr.firstElementChild && tr.firstElementChild.textContent.trim() === 'Nylon-Coated Cable 5/16" (Per FT)');
+      return r.querySelector('input').value;
+    })).toBe('22');
+  }],
+  ['elect-install', async page => {
+    expect(await page.evaluate(() => document.querySelector('.top-fields input[type=text]').value)).toBe('Smith');
+  }],
+  ['load-calcs', async page => {
+    await expect(page.locator('#j_co')).toHaveValue('Smith');
+    await expect(page.locator('#qty_shut')).toHaveValue('1');
+    // the filled job is saved as the load calc's own draft
+    await page.waitForTimeout(1500);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('aog_loadcalc_autosave_v1')).fields.j_co.v)).toBe('Smith');
+  }],
+]) test(`GenPack fills ${target}, places every item, and leaves a banner`, async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await page.addInitScript(() => { window.AOGConfirm = () => Promise.resolve(true); });
+  await readExample(page);
+  await confirmJob(page);
+  await page.evaluate(() => { window.AOGConfirm = () => Promise.resolve(true); });
+  await Promise.all([page.waitForURL(new RegExp('/' + target + '/')), page.evaluate(t => sendTo(t), target)]);
+  await page.waitForTimeout(1600);
+  await expect(page.locator('#genpack-fill-banner')).toContainText('Filled by GenPack');
+  const filled = await page.evaluate(() => window.__genpackFilled);
+  expect(filled.missed, await page.locator('#genpack-fill-banner').innerText()).toBe(0);
+  expect(filled.ops).toBeGreaterThan(2);
+  expect(await page.evaluate(() => localStorage.getItem('aog_genpack_fill'))).toBeNull();   // one-shot
+  await check(page);
+});
+
+test('Gas Install: a draft saved before the cable-row change lands on the right rows', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await open(page, '/gas-install/');
+  // Build an old-layout draft: find the index of the first nylon row in today's layout (K)
+  const K = await page.evaluate(() => {
+    const all = [...document.querySelectorAll('input[type=number]')];
+    const tr = [...document.querySelectorAll('tr')].find(t => t.firstElementChild && t.firstElementChild.textContent.trim() === 'Nylon-Coated Cable 1/4" (Per FT)');
+    return all.indexOf(tr.querySelector('input'));
+  });
+  const old = { inputs: {}, numbers: { ['n' + K]: '30', ['n' + (K + 5)]: '6', ['n' + (K + 10)]: '9', n0: '12' }, checks: {}, dates: {}, __saved_at: Date.now() };
+  await page.evaluate(d => localStorage.setItem('aog_gas_install_v1', JSON.stringify(d)), old);
+  await page.reload(); await page.waitForTimeout(900);
+  const val = label => page.evaluate(l => [...document.querySelectorAll('tr')].find(t => t.firstElementChild && t.firstElementChild.textContent.trim() === l).querySelector('input').value, label);
+  expect(await val('Nylon-Coated Cable 1/4" (Per FT)')).toBe('30');   // old 3/16 cable
+  expect(await val('U-Bolt Clamp 1/4"')).toBe('6');                   // old C-bolt clamp
+  expect(await val('¾" Galv. 2-Hole Straps')).toBe('9');              // the row after stays put
+  expect(await val('Rigid Pipe (Footage)')).toBe('12');
+  expect(await val('Nylon-Coated Cable 5/16" (Per FT)')).toBe('');
+  expect(await page.locator('text=3/16 Galv. Cable').count()).toBe(0);
+});
+
+test('Hub: GenPack card is in the Estimate group and opens the tool', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await open(page, '/');
+  const card = page.locator('.card-group[data-group="estimate"] [data-form="genpack"]');
+  await expect(card).toHaveCount(1);
+  expect(await card.getAttribute('style')).toBeNull();
+  expect(await page.evaluate(() => FORM_URLS.genpack)).toBe('./genpack/');
+});
+
+/* ---------------------------------------------------------- gas isos (isos/) */
+test('isos: the 80 packed isos, their fill-in spots and the sheet\'s iso list all name the same files', () => {
+  test.skip(test.info().project.name !== 'desktop', 'file check');
+  const G = rules(), idx = JSON.parse(read('isos/index.json')), slots = JSON.parse(read('isos/slots.json'));
+  const packed = idx.groups.flatMap(g => g.files).sort();
+  expect(packed.length).toBe(80);
+  expect(Object.keys(slots).sort()).toEqual(packed);
+  const named = [...G.isoList('AC').map(n => 'AC ' + n), ...G.isoList('LC').map(n => 'LC ' + n)].sort();
+  expect(named).toEqual(packed);
+  for (const g of idx.groups) { expect(g.v, g.pack).toMatch(/^[0-9a-f]{12}$/); expect(fs.existsSync(path.join(ROOT, 'isos', g.pack))).toBe(true); }
+  for (const [n, e] of Object.entries(slots)) {
+    expect(e.slots.filter(s => s.kind === 'address').length, n).toBe(1);
+    expect(e.slots.filter(s => s.kind === 'btu').length, n).toBe(1);
+  }
+  // Eric's example: LP-15 gets the address, the 26 kW full-load Btu and 60 ft of poly at the sized 3/4"
+  const v = { ...G.parseScript(EXAMPLE).v };
+  const plan = G.isoFill(v, slots['AC LP-15 500g Underground Tank - Standard Dome - Underground Poly']);
+  expect(plan.edits.map(e => e.text)).toEqual(['1234 Example Lane, Naples', '361,425', '60\' of 3/4" Poly']);
+  expect(plan.flags).toEqual([]);
+  // a template with two poly runs is left for a person to split
+  const two = G.isoFill({ ...v, fuel: 'lp', gasPolyFt: 50, gasCsstFt: 30 }, slots['AC CSST-02 LP Above-Ground Tank - 2psi - Attic CSST - Underground Poly to Gen']);
+  expect(two.flags.join(' ')).toMatch(/2 Poly runs/);
+});
+
+test('isos: GenPack opens the picked iso with the job written on it', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  await confirmJob(page);
+  await expect(page.locator('#isoFlags')).toContainText('60\' of 3/4" Poly');
+  const r = await page.evaluate(async () => { const b = await isoBytes(); const d = await PDFLib.PDFDocument.load(b); return { pages: d.getPageCount(), bytes: b.length }; });
+  expect(r.pages).toBe(1);
+  expect(r.bytes).toBeGreaterThan(100000);
+});
+
+/* ---------------------------------------------------------- risers (risers/) */
+test('risers: all 65 packs are on the hub, versioned, and every riser has its fill-in spots', () => {
+  test.skip(test.info().project.name !== 'desktop', 'file check');
+  const G = rules(), idx = JSON.parse(read('risers/index.json')), slots = JSON.parse(read('risers/slots.json'));
+  expect(idx.layouts.length).toBe(65);
+  for (const l of idx.layouts) { expect(l.v, l.pack).toMatch(/^[0-9a-f]{12}$/); expect(fs.existsSync(path.join(ROOT, 'risers', l.pack)), l.pack).toBe(true); }
+  const files = idx.layouts.flatMap(l => l.files);
+  expect(Object.keys(slots).sort()).toEqual(files.slice().sort());
+  expect(files.every(f => slots[f].slots.filter(s => s.kind === 'address').length === 1)).toBe(true);
+  // the Riser library tab and the packs list the same 65 layouts
+  const S = JSON.parse(read('genpack/genpack-sheet.json'));
+  expect(S.riserLibrary.map(r => r['Layout (file name middle)']).sort()).toEqual(idx.layouts.map(l => l.layout).sort());
+  // decisions 12/8/26: ASE wording, address, sheet sizes on G1
+  const v = { address: '1234 Example Lane', genBrand: 'Generac', genKw: 28, fuel: 'lp', runFt: 60, wireMethod: 'THHN', wireMat: 'CU' };
+  const r = G.riserFill(v, slots['28kW - 200A MM - ATS inside - UG - Rods']);
+  const t = r.edits.map(e => e.slot.kind + ': ' + e.text);
+  expect(t.find(x => x.startsWith('nsr:'))).toMatch(/^nsr: ASE switch installed as non-service-entrance \(bond removed\)/);
+  expect(t).toContain('address: 1234 Example Lane');
+  expect(t.find(x => x.startsWith('g1:'))).toMatch(/G1 - 1-1\/2" PVC to generator: 3-#1 CU or 1\/0 AL.*9-#14 CU, 1-#6 AWG CU/);
+  expect(r.flags).toEqual([]);
+  // Gen-Pro jobs name the cable and its conduit
+  const gp = G.riserFill({ ...v, wireMethod: 'Gen-Pro', wireMat: 'AL' }, slots['28kW - 200A MM - ATS inside - UG - Rods']).edits.find(e => e.slot.kind === 'g1').text;
+  expect(gp).toMatch(/G1 - 2" PVC to generator: Gen-Pro 1\/0 AL cable/);
+});
+
+test('risers: GenPack opens the picked riser with the job written on it', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  await confirmJob(page);
+  await expect(page.locator('#riserFill')).toContainText('ASE switch installed as non-service-entrance');
+  const r = await page.evaluate(async () => { const b = await riserBytes(); const d = await PDFLib.PDFDocument.load(b); return { pages: d.getPageCount(), bytes: b.length }; });
+  expect(r.pages).toBe(1);
+  expect(r.bytes).toBeGreaterThan(100000);
+});
