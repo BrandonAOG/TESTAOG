@@ -381,7 +381,7 @@
      Nothing here restates a value from the sheet. */
   var SHEET = null;
   function useSheet(s) { SHEET = s; return s; }
-  function need() { if (!SHEET) throw new Error('GenPack template sheet not loaded'); return SHEET; }
+  function need() { if (!SHEET) throw new Error('Walkthrough AI template sheet not loaded'); return SHEET; }
   function sheetInfo() { return SHEET ? SHEET.meta : null; }
 
   var PIPE = ['1/2"', '3/4"', '1"', '1-1/4"', '1-1/2"', '2"', '2-1/2"', '3"', '3-1/2"', '4"'];
@@ -1152,7 +1152,7 @@
     else if (!w.needsSheet && v.runFt) { C('Wire Footage', w.mat === 'CU' ? 'Cu' : 'AL', true); T('Wire Footage', v.runFt, 0); T('Wire Footage', w.conductor, 1); }
     if (w.conduit && v.runFt) { T('Conduit', v.runFt, 0); T('Conduit', w.conduit, 1); }
     C('Pad', v.genOnStand === 'yes' || +v.standFt > 0 ? 'Stand' : 'Pad', true);
-    var notes = ['GenPack: ' + (ctx && ctx.layout || 'riser not picked'), w.text, v.notes].filter(Boolean).join(' · ');
+    var notes = ['Walkthrough AI: ' + (ctx && ctx.layout || 'riser not picked'), w.text, v.notes].filter(Boolean).join(' · ');
     o.push({ sel: 'textarea.notes-field', val: notes, label: 'Notes' });
     return o;
   }

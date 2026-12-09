@@ -260,7 +260,7 @@ for (const [target, check] of [
   await page.evaluate(() => { window.AOGConfirm = () => Promise.resolve(true); });
   await Promise.all([page.waitForURL(new RegExp('/' + target + '/')), page.evaluate(t => sendTo(t), target)]);
   await page.waitForTimeout(1600);
-  await expect(page.locator('#genpack-fill-banner')).toContainText('Filled by GenPack');
+  await expect(page.locator('#genpack-fill-banner')).toContainText('Filled by Walkthrough AI');
   const filled = await page.evaluate(() => window.__genpackFilled);
   expect(filled.missed, await page.locator('#genpack-fill-banner').innerText()).toBe(0);
   expect(filled.ops).toBeGreaterThan(2);

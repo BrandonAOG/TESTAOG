@@ -24,7 +24,7 @@
 
   var TOOLS = {
     'estimate':          'Estimate',
-    'genpack':           'GenPack · Install Package',
+    'genpack':           'Walkthrough AI · Install Package',
     'site-visit':        'Site Visit',
     'pre-checklist':     'Pre-Install Checklist',
     'elect-install':     'Electrical Installation',

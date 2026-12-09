@@ -8,7 +8,7 @@ Proprietary. Unauthorized copying or distribution is prohibited.
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>AOG GenPack</title>
+<title>AOG Walkthrough AI</title>
 <script src="../battery-saver.js"></script>
 <script src="../scroll-lock.js" defer></script>
 <script src="../sounds.js" defer></script>
@@ -159,7 +159,7 @@ details.settings summary::before{content:'⚙ ';color:var(--accent)}
     <img src="../logo.png" alt="AOG" class="logo-img" onerror="this.style.display='none'">
     <div class="company-name">Always On<br>Generators</div>
   </div>
-  <div class="tool-title"><span>GenPack</span> · Install Package</div>
+  <div class="tool-title"><span>Walkthrough AI</span> · Install Package</div>
   <span class="badge">BETA · FIELD TEST</span>
 </div>
 
@@ -176,7 +176,7 @@ details.settings summary::before{content:'⚙ ';color:var(--accent)}
           <div><label for="model">Model</label><input type="text" id="model" placeholder="claude-sonnet-5-5"></div>
           <div style="display:flex;align-items:flex-end"><button class="btn small" style="width:100%" onclick="saveKey()">Save</button></div>
         </div>
-        <div class="hint">Model: <b>claude-sonnet-5-5</b> unless you want another. If Anthropic retires the one saved here, GenPack switches back to this one on its own. Same key as the old Walkthrough tool. It's kept only in this browser and sent only to Anthropic. Without a key GenPack still reads your narration; the key adds the survey, panel schedules and nameplates.</div>
+        <div class="hint">Model: <b>claude-sonnet-5-5</b> unless you want another. If Anthropic retires the one saved here, Walkthrough AI switches back to this one on its own. Same key as the old Walkthrough tool. It's kept only in this browser and sent only to Anthropic. Without a key Walkthrough AI still reads your narration; the key adds the survey, panel schedules and nameplates.</div>
       </div>
     </details>
   </div>
@@ -200,7 +200,7 @@ details.settings summary::before{content:'⚙ ';color:var(--accent)}
     </div>
 
     <button class="btn" id="liveBtn" type="button" style="margin-top:14px" onclick="startLive()">🎥 Record walk-through (camera + narration)</button>
-    <div class="hint">Films and listens at the same time: your words become the transcript live, and GenPack grabs a picture each time you name a stop (meter, panel, switch space, generator spot…). The video is silent — the speech is already text.</div>
+    <div class="hint">Films and listens at the same time: your words become the transcript live, and Walkthrough AI grabs a picture each time you name a stop (meter, panel, switch space, generator spot…). The video is silent — the speech is already text.</div>
 
     <label style="margin-top:14px">Walk-through narration</label>
     <div class="miccol">
@@ -272,7 +272,7 @@ details.settings summary::before{content:'⚙ ';color:var(--accent)}
     <div id="pkgStatus"></div>
   </div>
 
-  <div class="foot-note">GenPack · Always On Generators · the estimator confirms every package · not a substitute for a field verification</div>
+  <div class="foot-note">Walkthrough AI · Always On Generators · the estimator confirms every package · not a substitute for a field verification</div>
 </div>
 
 <iframe id="lcFrame" title="Load calculator (hidden)" aria-hidden="true" tabindex="-1" style="position:fixed;left:-10000px;top:0;width:1100px;height:900px;border:0;visibility:hidden"></iframe>
@@ -291,7 +291,7 @@ var darkMode = false;
 function toggleTheme(){ darkMode=!darkMode; document.body.classList.toggle('dark',darkMode); $('themeBtn').textContent=darkMode?'☀️':'🌙'; try{localStorage.setItem('aog-theme',darkMode?'dark':'light')}catch(e){} }
 (function(){ var s=null; try{s=localStorage.getItem('aog-theme')}catch(e){} var p=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches; if(s==='dark'||(!s&&p)){darkMode=true;document.body.classList.add('dark');$('themeBtn').textContent='☀️';} })();
 function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
-function confirmBox(msg, title, ok){ return window.AOGConfirm ? AOGConfirm(msg,{title:title||'GENPACK',confirmText:ok||'OK'}) : Promise.resolve(window.confirm(msg)); }
+function confirmBox(msg, title, ok){ return window.AOGConfirm ? AOGConfirm(msg,{title:title||'WALKTHROUGH AI',confirmText:ok||'OK'}) : Promise.resolve(window.confirm(msg)); }
 
 /* ---------- key / model (shared with the old Walkthrough tool) ---------- */
 // Default: Claude Sonnet 5.5 (Sonnet 4.5 was retired on the Claude API 11/30/26). A model the API
@@ -317,7 +317,7 @@ function loadJob(){
 }
 $('transcript').addEventListener('input', function(){ clearTimeout(window._tsT); window._tsT=setTimeout(saveJob,600); });
 function newJob(){
-  confirmBox('Start a new GenPack job? This clears the narration, pictures and summary on this device.','↺ NEW JOB','New Job').then(function(ok){
+  confirmBox('Start a new Walkthrough AI job? This clears the narration, pictures and summary on this device.','↺ NEW JOB','New Job').then(function(ok){
     if(!ok) return;
     try{ localStorage.removeItem(JOB_KEY); }catch(e){}
     job = { v:{}, src:{}, transcript:'', confirmed:false, layout:'', grounding:'Rods', kwDrawing:'', aiFlags:[], loads:[] };
@@ -812,7 +812,7 @@ function riserChanged(from){
   notes=notes.concat(G.riserNotes(v, job.layout));
   if(p.template) notes.push('Pick-list template: '+(p.templateNote||p.template)+'.');
   var best = sel.selectedIndex===0;
-  $('riserOut').innerHTML = '<span class="mono">'+esc(file)+'.pdf</span><br>'+(best?'Picked by GenPack from what was heard — confirm the layout. ':'')+esc(notes.join(' '))+'<div id="riserFill"></div>';
+  $('riserOut').innerHTML = '<span class="mono">'+esc(file)+'.pdf</span><br>'+(best?'Picked by Walkthrough AI from what was heard — confirm the layout. ':'')+esc(notes.join(' '))+'<div id="riserFill"></div>';
   riserSlots().then(function(all){ var f=G.riserFill(job.v, all[file]);
     $('riserFill').innerHTML='<div style="margin-top:6px">Writes on the riser: '+esc(f.edits.map(function(e){return e.text;}).join(' · ')||'nothing')+'</div>'+(f.flags.length?'<ul class="flags">'+f.flags.map(function(x){return '<li>'+esc(x)+'</li>';}).join('')+'</ul>':''); })
     .catch(function(){});
@@ -858,7 +858,7 @@ function runLoadCalc(){
 // Copy the iframe's ArrayBuffer into this page's realm (pdf-lib checks instanceof).
 function lcBytes(r){ return { name:r.name, managed:r.managed, bytes:Uint8Array.from(new Uint8Array(r.bytes)) }; }
 async function lcPdfs(w, d, mgd, read){
-  if(typeof w.aogPdfBytes!=='function'){ $('lcPdfOut').innerHTML='<div class="hint">This Load Calc version can’t hand its PDF to GenPack — use “Open the full Load Calc” and ⎙ PDF.</div>'; return; }
+  if(typeof w.aogPdfBytes!=='function'){ $('lcPdfOut').innerHTML='<div class="hint">This Load Calc version can’t hand its PDF to Walkthrough AI — use “Open the full Load Calc” and ⎙ PDF.</div>'; return; }
   $('lcPdfOut').innerHTML='<div class="status"><span class="spin"></span><span>Making the load calc PDF'+(mgd.length?'s (managed and unmanaged)':'')+'…</span></div>';
   try{
     if(mgd.length){
@@ -947,7 +947,7 @@ async function viewRiser(){
 function ascii(s){ return String(s==null?'':s).replace(/[→]/g,'->').replace(/[✓]/g,'OK').replace(/[·•]/g,'-').replace(/[—–]/g,'-').replace(/[“”″]/g,'"').replace(/[‘’′]/g,"'").replace(/×/g,'x').replace(/≥/g,'>=').replace(/[^\x20-\x7E\xA0-\xFF]/g,''); }
 function summaryText(){
   var v=job.v, L=[];
-  L.push('GENPACK - '+(v.customer||'')+' - '+(v.address||''));
+  L.push('WALKTHROUGH AI - '+(v.customer||'')+' - '+(v.address||''));
   L.push('Jurisdiction: '+(v.jurisdiction||'-')+'   Confirmed: '+new Date(job.confirmedAt||Date.now()).toLocaleString());
   var si=G.sheetInfo(); if(si) L.push('Template sheet: '+si.source+' (converted '+si.built+', '+si.sha1+')');
   L.push(''); L.push('SUMMARY');
@@ -994,9 +994,9 @@ async function downloadPackage(){
     catch(e){ np(); page.drawText(ascii('Riser drawing not attached: '+(job.layout?G.riserFile(job.layout, job.kwDrawing, job.grounding):'no layout')+' - pack not on the hub yet.'),{x:M,y:y,size:size,font:font}); }
     if(job.v.fuel){ try{ var ib=await isoBytes(); var idoc=await P.PDFDocument.load(ib); (await doc.copyPages(idoc, idoc.getPageIndices())).forEach(function(p){ doc.addPage(p); }); }
       catch(e){ np(); page.drawText(ascii('Gas iso not attached: '+(pkg.iso&&pkg.iso.name||'none picked')+' - '+e.message),{x:M,y:y,size:size,font:font}); } }
-    doc.setTitle('GenPack - '+ascii(job.v.customer||'job'));
+    doc.setTitle('Walkthrough AI - '+ascii(job.v.customer||'job'));
     doc.setKeywords(['AOGGENPACK1:'+btoa(unescape(encodeURIComponent(JSON.stringify({v:job.v,src:job.src,layout:job.layout,grounding:job.grounding,kw:job.kwDrawing}))))+':ENDAOGGENPACK']);
-    var bytes=await doc.save(), name='GenPack - '+ascii(job.v.customer||'job').replace(/[\\/:*?"<>|]/g,'')+'.pdf';
+    var bytes=await doc.save(), name='Walkthrough AI - '+ascii(job.v.customer||'job').replace(/[\\/:*?"<>|]/g,'')+'.pdf';
     var a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'})); a.download=name; document.body.appendChild(a); a.click(); a.remove();
     setStatus('info','Package PDF saved.',$('pkgStatus'));
   }catch(e){ setStatus('err','Couldn’t build the PDF: '+e.message,$('pkgStatus')); }
@@ -1004,7 +1004,7 @@ async function downloadPackage(){
 
 var sheetReady = fetch('genpack-sheet.json').then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
   .then(function(sh){ G.useSheet(sh); var m=sh.meta||{}; $('sheetGate').innerHTML='Built from Eric\'s template sheet (<b>'+esc(m.source||'sheet')+'</b>, converted '+esc(m.built||'')+'). Only lines marked Current go on the pick list; only signed-off code checks run. <b>Check</b> = count or confirm by hand.'; return true; })
-  .catch(function(e){ setStatus('err','Couldn’t load the GenPack template sheet ('+e.message+'). Reload with a connection once so it’s kept offline.'); return false; });
+  .catch(function(e){ setStatus('err','Couldn’t load the Walkthrough AI template sheet ('+e.message+'). Reload with a connection once so it’s kept offline.'); return false; });
 sheetReady.then(loadJob);
 </script>
 <script src="../aog-footer.js"></script>

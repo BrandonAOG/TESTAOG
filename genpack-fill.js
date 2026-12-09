@@ -199,7 +199,7 @@
     b.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(14px + env(safe-area-inset-bottom,0px));z-index:99999;' +
       'background:#0f1535;color:#E0F7FF;border:1px solid #F97316;border-radius:12px;padding:12px 14px;font:13px/1.45 system-ui,sans-serif;' +
       'box-shadow:0 6px 24px rgba(0,0,0,.35);max-width:620px;margin:0 auto;';
-    var h = '<b style="color:#FBBF24">⚡ Filled by GenPack</b>' + (job ? ' — ' + esc(job) : '') +
+    var h = '<b style="color:#FBBF24">⚡ Filled by Walkthrough AI</b>' + (job ? ' — ' + esc(job) : '') +
       '<div style="margin-top:4px">Check every entry before you save or print. Crew checks are left blank.</div>';
     if (missed.length) h += '<div style="margin-top:6px;color:#FCA5A5">' + missed.length + ' item' + (missed.length > 1 ? 's' : '') +
       ' could not be placed: ' + esc(missed.slice(0, 6).map(describe).join('; ')) + (missed.length > 6 ? '…' : '') + '</div>';
