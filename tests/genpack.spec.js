@@ -368,3 +368,37 @@ test('risers: GenPack opens the picked riser with the job written on it', async 
   expect(r.pages).toBe(1);
   expect(r.bytes).toBeGreaterThan(100000);
 });
+
+/* ---------------------------------------------------------- live walk-through (camera + narration) */
+test('live record: narration becomes the transcript and each named stop keeps a labeled picture', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await page.addInitScript(() => {
+    // a fake camera (a moving canvas) and a fake dictation engine the test can speak into
+    navigator.mediaDevices.getUserMedia = async (c) => {
+      if (c.audio) throw new Error('the live mode must leave the mic to dictation');
+      const cv = document.createElement('canvas'); cv.width = 640; cv.height = 360; const g = cv.getContext('2d'); let n = 0;
+      setInterval(() => { g.fillStyle = `hsl(${n++ * 7 % 360},60%,50%)`; g.fillRect(0, 0, 640, 360); }, 50);
+      return cv.captureStream(15);
+    };
+    window.__said = [];
+    window.SpeechRecognition = class { start() { window.__rec = this; } stop() { this.onend && this.onend(); } };
+    window.__say = t => window.__rec.onresult({ resultIndex: 0, results: [Object.assign([{ transcript: t }], { isFinal: true })] });
+  });
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await page.evaluate(() => { try { localStorage.removeItem('aog_genpack_job_v1'); } catch (e) {} });
+  await page.click('#liveBtn');
+  await expect(page.locator('#liveOv')).toBeVisible();
+  await page.waitForTimeout(600);
+  await page.evaluate(() => __say('Address 1234 Example Lane, Naples'));
+  await page.evaluate(() => __say('Service two hundred amp. Panel Square D, inside the garage'));
+  await page.evaluate(() => __say('Switch space thirty-two inches wide, forty inches tall, right of the meter'));
+  await page.click('.lv-btn.stop');
+  await expect(page.locator('#liveOv')).toBeHidden();
+  const labels = await page.evaluate(() => photos.map(p => p.label));
+  expect(labels).toEqual(['Front of house', 'Meter / service', 'Switch wall']);
+  await expect(page.locator('#transcript')).toHaveValue(/Address 1234 Example Lane, Naples\. Service two hundred amp/);
+  await expect(page.locator('#photoRow .thumb')).toHaveCount(3);
+  await page.click('#readBtn');
+  await expect(page.locator('[data-k="address"]')).toHaveValue('1234 Example Lane, Naples');
+  await expect(page.locator('[data-k="svcAmps"]')).toHaveValue('200');
+});

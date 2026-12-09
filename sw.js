@@ -76,7 +76,7 @@ var cacheProgress = { percent: 0, label: '', done: false };
 //  Keep each line short — one change per item.
 // ============================================================
 var CHANGELOG = [
-  '📦 GENPACK (new, in Estimate) — narrate the walk-through and add the survey and pictures; confirm the one-screen summary, and it builds the install package from Eric\'s template sheet: load calc, switch and generator wire sizes, code checks for the job\'s city or county, riser, the layout\'s pick list, gas pipe sizes, and the riser and gas iso with the job\'s address and the sheet\'s sizes written on them. Then it fills Site Visit, Pre-Checklist, Gas Install, Elect Install and Load Calc. Replaces the old hidden Walkthrough tool.',
+  '📦 GENPACK (new, in Estimate) — record the walk-through with the camera while you talk (it snaps a picture at each stop you name), add the survey; confirm the one-screen summary, and it builds the install package from Eric\'s template sheet: load calc, switch and generator wire sizes, code checks for the job\'s city or county, riser, the layout\'s pick list, gas pipe sizes, and the riser and gas iso with the job\'s address and the sheet\'s sizes written on them. Then it fills Site Visit, Pre-Checklist, Gas Install, Elect Install and Load Calc. Replaces the old hidden Walkthrough tool.',
   '🔥 GAS INSTALL — tank cable rows now read nylon-coated cable 1/4", 5/16", 9/32" and U-bolt clamps 1/4", 5/16" (GES 2027). Older drafts move to the new rows on their own.',
 ]
 //
