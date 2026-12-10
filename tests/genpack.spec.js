@@ -160,6 +160,17 @@ test.describe('rules (no browser)', () => {
     expect(G.panelFlags(heard).length).toBe(2);
   });
 
+  test('fuel said naturally, not just "Fuel: natural gas"', () => {
+    const G = rules(), f = t => G.parseScript(t).v.fuel;
+    expect(f('Fuel natural gas.')).toBe('ng');
+    expect(f("It's natural gas, the gas meter is on the left side.")).toBe('ng');
+    expect(f('We will tie into the gas line by the water heater.')).toBe('ng');
+    expect(f('They have a propane tank out back, the gas line runs under the patio.')).toBe('lp');
+    expect(f('New 500 gallon tank underground.')).toBe('lp');
+    expect(f('Panel is in the garage.')).toBeUndefined();
+    expect(f('Gas meter is on the side, the water heater tank is in the garage.')).toBe('ng');
+  });
+
   test('riser layouts rank against what was heard; file names match the packs', () => {
     const G = rules(); const idx = JSON.parse(read('risers/index.json'));
     expect(idx.count).toBe(1326);

@@ -895,13 +895,22 @@ async function aiReadWith(text, model){
   var known={}; G.FIELDS.forEach(function(f){ known[f.key]=f; });
   Object.keys(data.fields||{}).forEach(function(k){
     var f=known[k], val=data.fields[k]; if(!f || val==null || val==='') return;
-    if(f.options && f.options.indexOf(String(val))<0) return;
+    if(f.options){ val=optOf(f, val); if(val==null) return; }
     if(job.src[k]==='typed') return;
     if(job.src[k]==='heard'){ if(String(job.v[k]).toLowerCase()!==String(val).toLowerCase()) job.aiFlags.push(f.label+': heard “'+job.v[k]+'”, pictures/survey say “'+val+'”.'); return; }
     job.v[k]= f.type==='num' ? (parseFloat(val)||val) : val; job.src[k]='ai';
   });
   (data.flags||[]).forEach(function(s){ if(typeof s==='string') job.aiFlags.push(s); });
   job.loads=(Array.isArray(data.loads)?data.loads:[]).filter(function(L){ return L && G.LOAD_TYPES.indexOf(L.type)>=0; });
+}
+/* The AI sometimes answers a pick-list field in words ("Natural gas", "Propane", "Yes", "Meter Main")
+   instead of the option's code. Match it to the option instead of dropping it. */
+var OPT_WORDS={ ng:/^(ng|natural ?gas|nat ?gas|gas|natural)$/, lp:/^(lp|lpg|propane|liquid propane|lp gas)$/, yes:/^(yes|y|true)$/, no:/^(no|n|false|none)$/ };
+function optOf(f, val){
+  var s=String(val).trim().toLowerCase(), opts=f.options.filter(Boolean);
+  var hit=opts.filter(function(o){ return String(o).toLowerCase()===s; })[0]; if(hit!=null) return hit;
+  hit=opts.filter(function(o){ var re=OPT_WORDS[String(o).toLowerCase()]; return re && re.test(s); })[0]; if(hit!=null) return hit;
+  hit=opts.filter(function(o){ o=String(o).toLowerCase(); return o.length>2 && (s.indexOf(o)===0 || o.indexOf(s)===0); }); return hit.length===1?hit[0]:null;
 }
 function parseJSON(t){ if(!t) return null; var s=t.trim().replace(/^```(?:json)?/i,'').replace(/```$/,'').trim();
   try{return JSON.parse(s);}catch(e){} var a=s.indexOf('{'),b=s.lastIndexOf('}'); if(a>=0&&b>a){ try{return JSON.parse(s.slice(a,b+1));}catch(e){} } return null; }

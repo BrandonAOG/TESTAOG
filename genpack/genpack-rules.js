@@ -202,6 +202,15 @@
     }
     if ((r = m(/\b(air|liquid)[- ]cooled\b/))) put('cooling', r[1]);
     if ((r = m(/\bfuel[:,]?\s*(natural gas|propane|lp|ng)\b/))) put('fuel', /natural|ng/.test(r[1]) ? 'ng' : 'lp');
+    else {
+      // Said naturally instead of "Fuel: natural gas" ("it's natural gas", "gas meter's on the side", "they've got a propane tank").
+      // Propane words win over a bare "gas" (a propane job still says "gas line"); natural-gas words vs propane words go by count.
+      var ngN = (t.match(/\bnatural gas\b|\bnat(?:ural)? ?gas\b|\bgas meter\b|\bgas company\b|\bteco\b|\bpeoples gas\b|\bfpu\b|\bng\b/g) || []).length;
+      var lpN = (t.match(/\bpropane\b|\bl\.? ?p\.?\b|\blpg\b|\b(?:\d{3,4}|one|two|five)[- ]?(?:hundred )?(?:gallon|gal)\b|\b(?:lp|propane|underground|above[- ]ground) tank\b/g) || []).length;
+      if (lpN && lpN >= ngN) put('fuel', 'lp');
+      else if (ngN) put('fuel', 'ng');
+      else if (/\bgas\b/.test(t) && !/\bno gas\b|\bnot gas\b/.test(t)) put('fuel', 'ng');
+    }
 
     // Tank: new, one 500 gallon, underground, standard dome.  /  Tank: existing, 2 x 120 gallon, above ground.
     var tk = seg(/\btank[:,]\s*(new|existing)/, [/\bswitches\b/, /\bservice\b/]);
