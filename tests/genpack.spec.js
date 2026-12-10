@@ -972,7 +972,7 @@ test('draft site plan: the labels and boxes follow the job (house format)', asyn
   const r = await page.evaluate(() => {
     const ng = sitePlanLabels({ genKw: 22, meterType: 'meter main', swLoc: 'at the meter', fuel: 'ng', gasPolyFt: 55, propLineFt: 5.5 }, '');
     const lp = sitePlanLabels({ genKw: 26, meterType: 'meter main', swLoc: 'inside', fuel: 'lp', tankNew: 'new', tankGal: '500', tankPlace: 'UG', gasPolyFt: 20 }, 'and the bathroom window will need to be sealed');
-    const P = sitePlanBuild({ address: '1 Test Ln' }, lp, { gen: [0.3, 0.5], lotLineFt: 50 });
+    const P = sitePlanBuild({ address: '1 Test Ln', genBrand: 'Kohler' }, lp, { genBox: [0.05, 0.7] });
     return { ng, lp, P };
   });
   expect(r.ng.genLabel).toBe('22KW'); expect(r.ng.swLabel).toBe('Metermain/ATS'); expect(r.ng.meterLabel).toBeNull();
@@ -983,7 +983,9 @@ test('draft site plan: the labels and boxes follow the job (house format)', asyn
   expect(r.lp.tankLabel).toBe('500 Gallon'); expect(r.lp.tankLines[0]).toBe('Proposed location of 500-gallon LPG tank');
   expect(r.lp.tankLines).toContain('-Tank will have a magnesium anti-corrosion anode');
   expect(r.lp.seal).toBe('Bathrm window to be sealed');
-  expect(r.P.genBox.lines).toContain("-Generator will be 50' from the lot line");   // the AI's rough read fills an unsaid lot line
+  expect(r.P.genBox.lines).toContain("-Generator will be __' from the lot line");   // not said: left for the tech
+  expect(r.P.genBox.at).toEqual([0.05, 0.7]);
+  expect(r.P.genPic).toBe('kohler');
   expect(r.P.tankBox.lines.length).toBe(8);
 });
 
@@ -1004,12 +1006,21 @@ test('draft site plan opens in the Site Annotator on the survey with the markups
   });
   let asked = '';
   await page.route(/api\.anthropic\.com\/v1\/messages/, r => { asked = r.request().postData(); return r.fulfill({ status: 200, contentType: 'application/json',
-    body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ gen: [0.3, 0.42], sw: [0.36, 0.6], meter: null, ngMeter: null, tank: null, window: null, genBox: [0.03, 0.75], tankBox: null, lotLineFt: 6 }) }] }) }); });
+    body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ genBox: [0.03, 0.75], tankBox: [0.55, 0.05] }) }] }) }); });
   const [plan] = await Promise.all([page.context().waitForEvent('page'), page.click('text=🗺️ Draft site plan')]);
   await expect(page.locator('#sitePlanOut')).toContainText('Opened in the Site Annotator');
-  expect(asked).toContain('ROUGH guess');
+  expect(asked).toContain('blank areas for text boxes');
   await plan.waitForURL(/site-annotator\/\?walkthrough=plan/);
-  await expect(plan.locator('#toast')).toContainText('Draft site plan from Walkthrough AI', { timeout: 30000 });
+  // it asks for one tap per item: generator, meter / switch, tank
+  const bar = plan.locator('#aog-plan-ask');
+  await expect(bar).toContainText('Tap the generator', { timeout: 30000 });
+  const box = await plan.locator('#viewport').boundingBox();
+  const tap = (fx, fy) => plan.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
+  await tap(0.4, 0.45); await expect(bar).toContainText('meter / transfer switch');
+  await tap(0.55, 0.6); await expect(bar).toContainText('LP tank');
+  await tap(0.3, 0.3);
+  await expect(plan.locator('#aog-plan-bar')).toHaveCount(0);
+  await expect(plan.locator('#toast')).toContainText('Draft site plan placed', { timeout: 10000 });
   await expect(plan.locator('#cust-addr')).toHaveValue(/1234 Example Lane/);
   if (process.env.SP) await plan.screenshot({ path: process.env.SP + '/siteplan.png' });
   // the hand-off is used once

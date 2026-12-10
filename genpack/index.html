@@ -1772,9 +1772,10 @@ async function welcomePackBytes(){
 }
 /* ---------- draft site plan → Site Annotator ----------
    Builds the house-format site plan on the survey: the generator, switch, meter, gas meter / tank and poly
-   run at rough spots, the "Proposed location of generator" box (and the LPG tank box), and the address title.
-   With the AI key the AI picks the spots off the survey from what was said; without it everything starts
-   near the middle. Either way it opens in the Site Annotator as normal markups to drag into place. */
+   run, the "Proposed location of generator" box (and the LPG tank box), and the address title. It opens in the
+   Site Annotator, which asks the tech to tap each spot (generator, switch, meter, gas meter / tank) — a guess
+   from the walk-through alone was too often on the wrong side of the house. With the AI key, the AI only finds
+   blank spots on the survey for the two text boxes. Everything stays a normal markup to drag or edit. */
 function sitePlanLabels(v, said){
   var lq = v.cooling==='liquid' || +v.genKw>28, kw = +v.genKw ? Math.round(+v.genKw)+'KW'+(lq?' LQ':'') : 'Generator';
   var mm = v.meterType==='meter main', meterWord = mm ? 'Metermain' : 'Meter';
@@ -1805,26 +1806,15 @@ function sitePlanLabels(v, said){
     lotNeeded: !+v.propLineFt, liquid: lq };
 }
 async function sitePlanSpots(v, L){
+  // The tech taps where each item goes; the AI only finds blank spots on the survey for the two text boxes.
   var key=getKey(); if(!key || !survey || navigator.onLine===false) return null;
-  var want = ['gen: the generator'].concat([L.meterLabel ? 'sw: the transfer switch (by the panel)' : 'sw: the meter / transfer switch'],
-    L.meterLabel ? ['meter: the electric meter'] : [], L.ngMeter ? ['ngMeter: the gas meter'] : [], L.tank ? ['tank: the LP tank'] : [],
-    L.seal ? ['window: the window to be sealed'] : []);
-  var said = ['Generator spot: '+(v.genSpot||'not said'), 'Transfer switch: '+(v.swLoc||'at the meter'), 'Meter type: '+(v.meterType||'?'),
-    'Panel: '+(v.panelLoc||'?')+(v.panelSameWall==='yes'?' (on the meter wall)':''), 'Utility side: '+(v.utilitySide||'?'),
-    'Fuel: '+(v.fuel||'?'), 'Gas meter: '+(v.ngMeterLoc||'?'), 'Tank spot: '+(v.tankSpot||'?')+' '+(v.tankPlace||''),
-    'Distances: window '+(v.windowFt||'?')+' ft, door '+(v.doorFt||'?')+' ft, property line '+(v.propLineFt||'?')+' ft, AC '+(v.acFt||'?'),
-    'Notes: '+(v.notes||'')].join('\n');
-  var prompt = 'This is the property survey for a standby generator job. Make a ROUGH guess of where each item goes on page 1, from what the estimator said. '+
-    'Coordinates are fractions of page 1 (x from the left edge, y from the top edge, 0 to 1). Put equipment against the outside of the house wall on the side described; '+
-    'if a side isn\'t said, use the side yard nearest the street-side corner. Also pick two blank spots for text boxes (about 45% of the page wide and 18% tall) that do not cover '+
-    'the lot, the house or the surveyor\'s title block / notes: genBox (top-left corner of the box) and '+(L.tankLines?'tankBox':'tankBox = null')+'. '+
-    'If the drawing has a scale and the generator spot is clear, estimate lotLineFt = feet from the generator to the nearest lot line; otherwise null.\n'+
-    'Items: '+want.join('; ')+'.\nWhat was said:\n'+said+'\n'+
-    'Return STRICT JSON only: {"gen":[x,y],"sw":[x,y],"meter":[x,y]|null,"ngMeter":[x,y]|null,"tank":[x,y]|null,"window":[x,y]|null,"genBox":[x,y],"tankBox":[x,y]|null,"lotLineFt":number|null}';
+  var prompt = 'This is a property survey. Find blank areas for text boxes that do not cover the lot, the house, the street or the surveyor\'s title block, notes or legend. '+
+    'Each box is about 45% of the page wide and 18% tall. Coordinates are fractions of page 1 (x from the left edge, y from the top edge, 0 to 1), for the box\'s top-left corner. '+
+    'Return STRICT JSON only: {"genBox":[x,y]'+(L.tankLines?',"tankBox":[x,y]':'')+'}';
   var doc = survey.kind==='pdf' ? {type:'document',source:{type:'base64',media_type:'application/pdf',data:survey.b64}} : {type:'image',source:{type:'base64',media_type:survey.media,data:survey.b64}};
   var r = await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
     headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-    body:JSON.stringify({model:getModel(),max_tokens:700,messages:[{role:'user',content:[doc,{type:'text',text:prompt}]}]})});
+    body:JSON.stringify({model:getModel(),max_tokens:200,messages:[{role:'user',content:[doc,{type:'text',text:prompt}]}]})});
   var j = await r.json().catch(function(){return null;}); if(!r.ok) throw new Error((j&&j.error&&j.error.message)||('HTTP '+r.status));
   return parseJSON((j&&j.content||[]).map(function(c){return c.text||'';}).join(''));
 }
@@ -1832,8 +1822,8 @@ function sitePlanBuild(v, L, S){
   S = S || {}; var pt = function(a){ return Array.isArray(a) && a.length===2 && isFinite(+a[0]) && isFinite(+a[1]) ? [+a[0], +a[1]] : null; };
   var g = pt(S.gen) || [0.45,0.45], near = function(a, dx, dy){ return pt(a) || [g[0]+dx, g[1]+dy]; };
   var genLines = L.genLines.slice();
-  if (L.lotNeeded && +S.lotLineFt > 0) genLines[6] = '-Generator will be '+(Math.round(+S.lotLineFt*10)/10)+'\' from the lot line';
-  var P = { title: v.address||'', gen: g, genLabel: L.genLabel, sw: near(S.sw, 0.05, 0.05), swLabel: L.swLabel,
+  var brand = String((v.genBrand||'')+' '+(v.genModel||'')).toLowerCase();
+  var P = { title: v.address||'', gen: g, genLabel: L.genLabel, genPic: /kohler/.test(brand) ? 'kohler' : /briggs/.test(brand) ? 'briggs' : /cummins/.test(brand) ? 'cummins' : 'generac', sw: near(S.sw, 0.05, 0.05), swLabel: L.swLabel,
     genBox: { at: pt(S.genBox) || [0.03,0.72], lines: genLines }, notes: [] };
   if (L.meterLabel){ P.meter = near(S.meter, 0.08, 0.04); P.meterLabel = L.meterLabel; }
   if (L.ngMeter) P.ngMeter = near(S.ngMeter, 0.07, 0.09);
@@ -1854,11 +1844,11 @@ async function openSitePlan(){
   if(!survey){ setStatus('err','Add the survey first (📎 Survey at the top) — the site plan is drawn on it.',out); return; }
   // open the tab now (inside the tap) so the phone doesn't block it, then point it at the annotator when ready
   var win=null; try{ win=window.open('', '_blank'); if(win) win.document.write('<p style="font:16px sans-serif;padding:24px">Building the draft site plan…</p>'); }catch(e){ win=null; }
-  var v=job.v, L=sitePlanLabels(v, $('transcript').value), S=null, why='';
+  var v=job.v, L=sitePlanLabels(v, $('transcript').value), S=null;
   if(getKey()){
-    setStatus('busy','Reading the survey for rough spots…',out);
-    try{ S=await sitePlanSpots(v, L); }catch(e){ why='The AI couldn’t read the survey ('+(e&&e.message||'network')+'), so everything starts near the middle.'; }
-  } else why='No AI key — everything starts near the middle of the survey.';
+    setStatus('busy','Finding blank spots on the survey for the text boxes…',out);
+    try{ S=await sitePlanSpots(v, L); }catch(e){ S=null; }
+  }
   var P=sitePlanBuild(v, L, S);
   try{
     var bytes=Uint8Array.from(atob(survey.b64), function(c){ return c.charCodeAt(0); }).buffer;
@@ -1866,9 +1856,8 @@ async function openSitePlan(){
   }catch(e){ if(win) try{ win.close(); }catch(x){} setStatus('err','Couldn’t hand the survey to the Site Annotator ('+(e&&e.message||e)+').',out); return; }
   var url='../site-annotator/?walkthrough=plan';
   if(win){ try{ win.location.href=new URL(url, location.href).href; }catch(e){ location.href=url; } } else location.href=url;
-  var todo=[why, L.lotNeeded && !(S && +S.lotLineFt>0) ? 'Lot-line distance wasn’t said — fill in the "__\'" in the generator box.' : (L.lotNeeded ? 'Lot-line distance is the AI’s rough read off the survey — check it.' : ''),
-    L.liquid ? 'Liquid-cooled: fill in the generator size in the box.' : ''].filter(Boolean);
-  setStatus('ok','Opened in the Site Annotator. Drag anything that’s off, then export.'+(todo.length?' '+todo.join(' '):''),out);
+  var todo=[L.lotNeeded ? 'Lot-line distance wasn’t said — fill in the "__\'" in the generator box.' : '', L.liquid ? 'Liquid-cooled: fill in the generator size in the box.' : ''].filter(Boolean);
+  setStatus('ok','Opened in the Site Annotator — tap where each item goes, then export.'+(todo.length?' '+todo.join(' '):''),out);
 }
 
 async function saveWelcomePack(){
