@@ -298,6 +298,7 @@ details.settings summary::before{content:'⚙ ';color:var(--accent)}
     </div>
     <div class="btnrow" style="margin-top:16px">
       <button class="btn" onclick="downloadPackage()">⤓ Package PDF</button>
+      <button class="btn secondary" onclick="saveWelcomePack()">🏠 Homeowner welcome package</button>
       <button class="btn secondary" onclick="copySummary()">📋 Copy summary</button>
     </div>
     <div id="pkgStatus"></div>
@@ -1431,23 +1432,26 @@ function sendTo(target){
 }
 
 /* Every form at once: each one fills itself the next time it's opened (today), no trip through each. */
-function fillAll(){
-  if(!job.confirmed){ setStatus('err','Confirm the summary first.',$('pkgStatus')); return; }
+// Resolves true once the forms are filled and the paperwork PDFs printed; false if cancelled.
+function fillAll(forPackage){
+  if(!job.confirmed){ setStatus('err','Confirm the summary first.',$('pkgStatus')); return Promise.resolve(false); }
   var targets=['site-visit','pre-checklist'].concat(job.v.fuel?['gas-install']:[]).concat(['elect-install','load-calcs']);
   var names=targets.map(function(t){ return FORM_NAMES[t]; });
-  confirmBox('Fill '+names.join(', ')+' for '+(job.v.customer||'this job')+'? Each one replaces that form’s draft saved on this device. They fill themselves when you open them.', '⚡ FILL ALL FORMS', 'Fill all').then(function(ok){
-    if(!ok) return;
+  return confirmBox((forPackage?'The package needs the paperwork first. ':'')+'Fill '+names.join(', ')+' for '+(job.v.customer||'this job')+'? Each one replaces that form’s draft saved on this device. They fill themselves when you open them.', '⚡ FILL ALL FORMS', forPackage?'Fill all, then build':'Fill all').then(function(ok){
+    if(!ok) return false;
     var forms={};
     try{
       targets.forEach(function(t){ forms[t]=opsFor(t); });
       targets.forEach(function(t){ localStorage.removeItem(FORM_KEYS[t]); });
       localStorage.setItem('aog_genpack_fill_all', JSON.stringify({ ts:Date.now(), job:(job.v.customer||'')+(job.v.address?' · '+job.v.address:''), forms:forms }));
-    }catch(e){ setStatus('err','Couldn’t hand off to the forms (storage full?).',$('pkgStatus')); return; }
+    }catch(e){ setStatus('err','Couldn’t hand off to the forms (storage full?).',$('pkgStatus')); return false; }
     $('fillAllOut').innerHTML='<div class="hint" style="color:#22c55e"><b>✓ '+targets.length+' forms are filled</b> — open any of them (today) and it’s ready to check: '+
       targets.map(function(t){ return '<a href="../'+t+'/">'+esc(FORM_NAMES[t])+'</a>'; }).join(' · ')+'</div>';
-    printForms();
+    pkg.filledFor=jobStamp();
+    return printForms().then(function(){ return true; });
   });
 }
+function jobStamp(){ return JSON.stringify([job.confirmedAt, job.v]); }
 
 /* Print the paperwork: each form opens in a hidden frame (filling itself from "Fill all"), its own
    PDF button is pressed, and the PDF it would have downloaded is kept here instead — the same file
@@ -1617,8 +1621,132 @@ async function summaryPages(doc, f, fb){
   var n=doc.getPageCount(); doc.getPages().forEach(function(pg,i){ pg.drawText(ascii('Walkthrough AI  ·  '+(v.customer||'')+'  ·  summary page '+(i+1)+' of '+n),{x:M,y:18,size:7,font:f,color:C.grey}); });
 }
 
+/* ---------- homeowner welcome package: four reference sheets, filled in with their job ----------
+   Your new system · During an outage · Safety & clearances · Maintenance & exercise.
+   Written in plain language for the homeowner; general guidance, with the manufacturer's manual as the final word. */
+async function welcomePackBytes(){
+  if(!window.PDFLib) throw new Error('PDF library not loaded');
+  var P=PDFLib, doc=await P.PDFDocument.create(), f=await doc.embedFont(P.StandardFonts.Helvetica), fb=await doc.embedFont(P.StandardFonts.HelveticaBold);
+  var W=612, H=792, M=48, y=0, page=null, v=job.v;
+  var C={ orange:P.rgb(0.96,0.41,0), ink:P.rgb(0.12,0.13,0.16), grey:P.rgb(0.42,0.42,0.45), soft:P.rgb(0.98,0.95,0.91), line:P.rgb(0.85,0.85,0.87), red:P.rgb(0.72,0.1,0.1) };
+  var brand=v.genBrand&&v.genBrand!=='Other'?v.genBrand:'standby', kw=v.genKw?v.genKw+' kW':'';
+  var fuel=v.fuel==='lp'?'propane (LP)':v.fuel==='ng'?'natural gas':'';
+  function wrap(t, font, sz, w){ t=ascii(t); var out=[], cur=''; t.split(' ').forEach(function(wd){ var tt=cur?cur+' '+wd:wd; if(cur && font.widthOfTextAtSize(tt,sz)>w){ out.push(cur); cur=wd; } else cur=tt; }); out.push(cur); return out; }
+  function sheet(title, sub){
+    page=doc.addPage([W,H]); y=H-M;
+    page.drawRectangle({x:0,y:H-8,width:W,height:8,color:C.orange});
+    page.drawText('ALWAYS ON GENERATORS',{x:M,y:y,size:9,font:fb,color:C.orange}); y-=30;
+    page.drawText(ascii(title),{x:M,y:y,size:22,font:fb,color:C.ink}); y-=18;
+    if(sub){ page.drawText(ascii(sub),{x:M,y:y,size:10.5,font:f,color:C.grey}); y-=10; }
+    y-=12;
+  }
+  function h(t){ y-=4; page.drawText(ascii(t),{x:M,y:y,size:12,font:fb,color:C.orange}); y-=16; }
+  function p(t, opt){ opt=opt||{}; var sz=opt.size||10.5, font=opt.bold?fb:f; wrap(t,font,sz,W-2*M-(opt.indent||0)).forEach(function(l){ page.drawText(l,{x:M+(opt.indent||0),y:y,size:sz,font:font,color:opt.color||C.ink}); y-=sz+4; }); y-=opt.after==null?4:opt.after; }
+  function bullets(list){ list.forEach(function(t){ var ls=wrap(t,f,10.5,W-2*M-16); page.drawText('-',{x:M+4,y:y,size:10.5,font:fb,color:C.orange}); ls.forEach(function(l){ page.drawText(l,{x:M+16,y:y,size:10.5,font:f,color:C.ink}); y-=14.5; }); y-=2; }); y-=4; }
+  function facts(rows){
+    var lw=150, top=y+13, hgt=0; rows=rows.filter(function(r){ return r[1]; });
+    rows.forEach(function(r){ hgt+=wrap(r[1],f,10.5,W-2*M-lw-20).length*14+4; });
+    page.drawRectangle({x:M-8,y:top-hgt-14,width:W-2*M+16,height:hgt+14,color:C.soft});
+    rows.forEach(function(r){ var ls=wrap(r[1],f,10.5,W-2*M-lw-20); page.drawText(ascii(r[0]),{x:M,y:y,size:9.5,font:fb,color:C.grey}); ls.forEach(function(l){ page.drawText(l,{x:M+lw,y:y,size:10.5,font:f,color:C.ink}); y-=14; }); y-=4; });
+    y-=14;
+  }
+  function footer(){ doc.getPages().forEach(function(pg,i,all){ pg.drawText(ascii('Prepared for '+(v.customer||'you')+(v.address?' - '+v.address:'')+'   |   Always On Generators - EC13016371 - LI100055   |   '+(i+1)+' of '+all.length),{x:M,y:24,size:7.5,font:f,color:C.grey}); }); }
+
+  // what stays on: from the load calc's shed list, the named managed loads, and the pool
+  var lc=pkg.lc||{}, shed=(lc.autoShed&&lc.autoShed.shed||[]).map(function(x){ return x.replace(/\s*\([^)]*\)/,''); });
+  var managed=String(v.managedLoads||'');
+  var backed = shed.length || managed ? 'Your home is covered with load management: the generator powers the house, and a few large appliances are switched off or held back while it runs so it is never overloaded.' : 'The whole house is backed up.';
+  var held = shed.length ? shed.join(', ') : managed ? managed : '';
+
+  // 1 - your new system
+  sheet('Welcome to your new generator', 'Prepared for '+(v.customer||'you')+(v.address?' - '+v.address:''));
+  p('Thank you for choosing Always On Generators. These pages are a quick reference for your new standby generator: what you have, what happens in an outage, how to stay safe, and how to keep it ready. Keep them with your owner\'s manual.');
+  h('Your new system');
+  facts([['Generator', [brand==='standby'?'':brand, kw, v.cooling?v.cooling+'-cooled':'', 'standby generator'].filter(Boolean).join(' ')],
+    ['Fuel', fuel ? fuel.charAt(0).toUpperCase()+fuel.slice(1)+(v.fuel==='lp'&&v.tankGal?' - '+(+v.tankCount>1?v.tankCount+' x ':'')+v.tankGal+' gallon tank'+(v.tankPlace==='UG'?' (underground)':v.tankPlace==='AG'?' (above ground)':''):'') : ''],
+    ['Transfer switch', (+v.swCount>1?v.swCount+' automatic transfer switches':'Automatic transfer switch')+(v.swAmps?', '+v.swAmps+' amp':'')+(v.swLoc==='at the meter'?', outside next to your electric meter':v.swLoc==='inside'?', inside next to your main panel':v.swLoc?', outside behind your main panel':'')],
+    ['Generator location', v.genSpot||''],
+    ['Emergency stop', v.estopLoc?'Red button at '+v.estopLoc+' - press it to shut the generator down in an emergency.':'Red emergency stop button near the generator - press it to shut the generator down in an emergency.'],
+    ['Fuel shutoff', v.fuel==='lp'?'At the propane tank (and the shutoff valve right at the generator).':v.fuel==='ng'?'At the gas meter (and the shutoff valve right at the generator).':''],
+    ['What is backed up', backed],
+    ['Held back while it runs', held]]);
+  h('How it works, in one line');
+  p('When the utility power goes out, the transfer switch disconnects your home from the utility, the generator starts, and the switch connects your home to the generator. When utility power comes back, it all switches back on its own. You do not have to do anything.');
+
+  // 2 - during an outage
+  sheet('During a power outage', 'What to expect and what to do');
+  h('What happens');
+  bullets(['The lights go out for a short time - usually about 10 to 30 seconds - while the generator starts and the transfer switch moves your home over.',
+    'The generator runs your home until utility power is back and steady. Then the switch moves your home back to the utility, and the generator keeps running for a few minutes to cool down before it shuts off.',
+    'You will hear it running. That is normal. It is louder in the first seconds after it starts.',
+    held ? 'Because your system uses load management, some large appliances ('+held+') may stay off or wait to come on while the generator runs. That is normal and protects the generator.' : 'Your whole house runs on the generator. Large loads like air conditioning may take a moment to start after the switch.']);
+  h('Good habits while it runs');
+  bullets(['Stagger big appliances (oven, dryer, pool, EV charger) instead of starting them all at once.',
+    'Keep doors, windows and vents near the generator closed if you can, and keep the area around it clear.',
+    v.fuel==='lp'?'In a long outage, watch your propane level and call your propane company before it runs low.':'Natural gas is supplied by the utility; in a long outage the generator keeps running as long as gas is available.',
+    'Do not touch, cover or work on the generator while it is running.']);
+  h('Call us if');
+  bullets(['The generator does not start in an outage, or the controller shows a red light or an alarm.',
+    'You hear unusual knocking, grinding or a change in sound, or see smoke.',
+    'Power is back from the utility but the generator keeps running for more than 30 minutes.']);
+  p('If you smell gas, see the Safety page first.',{bold:true,color:C.red});
+
+  // 3 - safety & clearances
+  sheet('Safety & clearances', 'Please read and keep');
+  h('Carbon monoxide (CO)');
+  bullets(['Generator exhaust contains carbon monoxide, which you cannot see or smell. Make sure you have working CO alarms on every level of the home and near bedrooms.',
+    'Never enclose the generator, build around it, or move it closer to the house, windows, doors or vents.',
+    'If a CO alarm goes off, get everyone outside to fresh air and call 911.']);
+  h('Keep it clear');
+  bullets(['Keep at least 5 feet clear in front of the generator and keep its sides and top uncovered - nothing stored on or against it.',
+    'Keep plants, mulch, grass clippings and debris away from the enclosure and its air openings.',
+    'Do not let sprinklers spray directly on it, and do not pressure-wash it.',
+    'Keep the path to the emergency stop, the transfer switch and the fuel shutoff clear.']);
+  h('If you smell gas');
+  bullets(['Do not start or stop the generator, flip switches, or use a phone near the smell.',
+    'Leave the area, then call your gas utility'+(v.fuel==='lp'?' or propane company':'')+' and 911 from a safe distance.',
+    'Call us after the gas company has made it safe.']);
+  h('Storms & flooding');
+  bullets(['Before a storm, clear loose items from around the generator and make sure the area is free of debris.',
+    v.fuel==='lp'?'Before hurricane season, check your propane level and top it off.':'Keep the gas meter area clear and accessible.',
+    'If floodwater reaches the generator, do not run it - shut it down with the emergency stop and call us.']);
+  p('Your generator can start on its own at any time (outages and its weekly exercise). Only trained technicians should open or service it.',{bold:true,size:10});
+
+  // 4 - maintenance & exercise
+  sheet('Maintenance & exercise', 'Keeping it ready');
+  h('Exercise');
+  p('Your generator runs itself for a short test on a set day and time (usually once a week) to keep it ready. During the test it runs for a few minutes without powering your home. If you would like the day or time changed, call us.');
+  h('Yearly service');
+  bullets(['Have it serviced at least once a year: oil and filter, air filter, spark plugs, battery test, inspection of the fuel and electrical connections, and a load test.',
+    'After a long outage, call us - many manufacturers call for an oil change after extended run time.',
+    'Keep the controller in AUTO. If it is ever in OFF or MANUAL, it will not start on its own in an outage.',
+    'Follow your owner\'s manual for the exact schedule for your model. Your warranty may depend on yearly service.']);
+  h('Service log');
+  var cols=[M, M+110, M+300], rowH=24;
+  page.drawRectangle({x:M,y:y-6,width:W-2*M,height:20,color:C.soft});
+  [['Date',cols[0]],['Work done',cols[1]],['Technician / notes',cols[2]]].forEach(function(c){ page.drawText(c[0],{x:c[1]+4,y:y,size:9.5,font:fb,color:C.ink}); });
+  y-=10;
+  for(var i=0;i<8;i++){ y-=rowH; page.drawLine({start:{x:M,y:y},end:{x:W-M,y:y},thickness:0.6,color:C.line}); }
+  [cols[1],cols[2]].forEach(function(x){ page.drawLine({start:{x:x,y:y},end:{x:x,y:y+rowH*8+10},thickness:0.6,color:C.line}); });
+  y-=20;
+  p('Questions any time - call Always On Generators.',{bold:true});
+  footer();
+  doc.setTitle(ascii('Welcome package - '+(v.customer||'')));
+  return await doc.save();
+}
+async function saveWelcomePack(){
+  if(!job.confirmed){ setStatus('err','Confirm the summary first.',$('pkgStatus')); return; }
+  try{ saveBytes(await welcomePackBytes(), ascii('Welcome package - '+(job.v.customer||'Homeowner')).replace(/[\\/:*?"<>|]/g,'')+'.pdf'); }
+  catch(e){ setStatus('err','Couldn’t make the welcome package: '+e.message,$('pkgStatus')); }
+}
+
 async function downloadPackage(){
   if(!window.PDFLib){ setStatus('err','The PDF library hasn’t loaded — check the connection and try again.',$('pkgStatus')); return; }
+  // Fill every form and print the paperwork first, so the package always has it (once per confirmed job).
+  if(!(pkg.formPdfs && pkg.formPdfs.length && pkg.filledFor===jobStamp())){
+    var filled=await fillAll(true);
+    if(!filled) setStatus('info','Building the package without the forms (fill was cancelled)…',$('pkgStatus'));
+  }
   setStatus('busy','Building the package PDF…',$('pkgStatus'));
   try{
     var P=PDFLib, doc=await P.PDFDocument.create(), font=await doc.embedFont(P.StandardFonts.Helvetica), bold=await doc.embedFont(P.StandardFonts.HelveticaBold);

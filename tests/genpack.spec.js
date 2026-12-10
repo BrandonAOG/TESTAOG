@@ -640,7 +640,7 @@ test('load calc: GenPack makes the managed and the unmanaged load calc PDFs and 
   expect(info.out[0].name).toMatch(/^Managed-/); expect(info.out[1].name).toMatch(/^Unmanaged-/);
   expect(info.out.every(x => x.pages >= 1)).toBe(true);
   expect(info.more).toBe(true);   // turning the managed loads back on raises the demand
-  const [dl] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => downloadPackage())]);
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => { window.AOGConfirm = () => Promise.resolve(false); return downloadPackage(); })]);
   const fs = require('fs'); const buf = fs.readFileSync(await dl.path());
   const pages = await page.evaluate(async b => (await PDFLib.PDFDocument.load(new Uint8Array(b))).getPageCount(), [...buf]);
   expect(pages).toBeGreaterThanOrEqual(1 + info.out[0].pages + info.out[1].pages);
@@ -862,7 +862,7 @@ test('package PDF: the summary is laid out (job, property, generator, details, c
   await readExample(page);
   await confirmJob(page);
   await page.waitForTimeout(1500);
-  const [dl] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => downloadPackage())]);
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => { window.AOGConfirm = () => Promise.resolve(false); return downloadPackage(); })]);
   const buf = require('fs').readFileSync(await dl.path());
   if (process.env.SP) require('fs').writeFileSync(process.env.SP + '/package.pdf', buf);
   const first = await page.evaluate(async b => { const d = await PDFLib.PDFDocument.load(new Uint8Array(b)); return d.getPageCount(); }, [...buf]);
@@ -871,4 +871,36 @@ test('package PDF: the summary is laid out (job, property, generator, details, c
   const sum = await page.evaluate(async () => { const d = await PDFLib.PDFDocument.create(); await summaryPages(d, await d.embedFont(PDFLib.StandardFonts.Helvetica), await d.embedFont(PDFLib.StandardFonts.HelveticaBold)); return d.getPageCount(); });
   expect(sum).toBeGreaterThanOrEqual(1);
   expect(first).toBeGreaterThan(sum);
+});
+
+test('homeowner welcome package: four reference sheets filled in with the job', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  await confirmJob(page);
+  await page.waitForTimeout(1500);
+  const r = await page.evaluate(async () => { const b = await welcomePackBytes(); const d = await PDFLib.PDFDocument.load(b); return { pages: d.getPageCount(), title: d.getTitle(), b: Array.from(b) }; });
+  expect(r.pages).toBe(4);
+  expect(r.title).toBe('Welcome package - Smith');
+  if (process.env.SP) require('fs').writeFileSync(process.env.SP + '/welcome.pdf', Buffer.from(r.b));
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('text=🏠 Homeowner welcome package')]);
+  expect(dl.suggestedFilename()).toBe('Welcome package - Smith.pdf');
+});
+
+test('Package PDF fills every form and prints the paperwork first (once per job), then builds', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  await confirmJob(page);
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => { window.__asks = 0; window.AOGConfirm = () => { window.__asks++; return Promise.resolve(true); }; });
+  const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 150000 }), page.evaluate(() => downloadPackage())]);
+  expect(await page.evaluate(() => window.__asks)).toBe(1);
+  await expect(page.locator('#fillAllOut')).toContainText('forms are filled');
+  expect(await page.evaluate(() => pkg.formPdfs.map(f => f.target))).toEqual(['site-visit', 'pre-checklist', 'gas-install']);
+  expect(dl.suggestedFilename()).toMatch(/^Walkthrough AI - /);
+  // a second package for the same job doesn't ask or re-print
+  const [dl2] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => downloadPackage())]);
+  expect(await page.evaluate(() => window.__asks)).toBe(1);
+  expect(dl2).toBeTruthy();
 });
