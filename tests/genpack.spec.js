@@ -171,6 +171,41 @@ test.describe('rules (no browser)', () => {
     expect(f('Gas meter is on the side, the water heater tank is in the garage.')).toBe('ng');
   });
 
+  test('grounding heard however speech-to-text spells Ufer', () => {
+    const G = rules(), gr = t => G.parseScript(t).v.grounding;
+    expect(gr('Grounding ufer.')).toBe('Ufer');
+    expect(gr('Grounding is Uber, right here at the meter.')).toBe('Ufer');
+    expect(gr('It has a hoofer ground.')).toBe('Ufer');
+    expect(gr('Concrete-encased electrode at the slab.')).toBe('Ufer');
+    expect(gr('Two ground rods by the meter.')).toBe('Rods');
+    expect(gr('We will take an Uber to the job.')).toBeUndefined();
+  });
+
+  test('where the transfer switch goes, said naturally, picks the matching riser', () => {
+    const G = rules(), loc = t => G.parseScript(t).v.swLoc;
+    expect(loc("Here's the meter main. We're putting the transfer switch right here.")).toBe('at the meter');
+    expect(loc('Transfer switch goes next to the meter.')).toBe('at the meter');
+    expect(loc('The ATS will go back to back with the panel.')).toBe('back-to-back with panel');
+    expect(loc('Panel is in the garage. We are installing the switch inside next to the panel.')).toBe('inside');
+    expect(loc('Panel Square D, inside the garage.')).toBeUndefined();
+    const idx = JSON.parse(read('risers/index.json'));
+    const v = { svcAmps: '200', meterType: 'meter main', swCount: '1', meterConduit: 'wall', hasPool: 'yes', panelLoc: 'inside', runType: 'underground' };
+    expect(G.riserRank(idx.layouts, { ...v, swLoc: 'at the meter' })[0].layout).toMatch(/ATS beside MM/);
+    expect(G.riserRank(idx.layouts, { ...v, swLoc: 'back-to-back with panel' })[0].layout).toMatch(/B2B side by side|true B2B/);
+    expect(G.riserRank(idx.layouts, { ...v, swLoc: 'inside' })[0].layout).toMatch(/ATS inside/);
+  });
+
+  test('a plain-talk walk-through (Genova Dr, 12/10/26) is heard and picks the switch-beside-the-meter riser', () => {
+    const G = rules();
+    const t = "All right, this is a walkthrough for a 22 kW air cooled next gen generator. This is a 200 amp ABB panel. And then on the exterior wall, back to back with the panel, there's a 200 amp meter. Transfer switch will be located on the right side of the meter main. The existing pull conduit, which is in a corner, will be fed on the right side of the meter main. The existing pool conduit, which is in a corner, will be fed through the transfer switch and back into the meter main. We will not be backing up the pool. The electrical run will be 35 feet along the wall going down to this location here. We're over 5 foot away from the window.";
+    const v = G.parseScript(t).v;
+    expect(v).toMatchObject({ genKw: 22, cooling: 'air', svcAmps: '200', panelBrand: 'ABB', meterType: 'meter main', swLoc: 'at the meter', panelSameWall: 'yes',
+      hasPool: 'yes', poolFeed: 'meter main', runFt: 35, runType: 'above ground', windowFt: 5, managedLoads: 'pool not backed up' });
+    const top = G.riserRank(JSON.parse(read('risers/index.json')).layouts, v)[0].layout;
+    expect(top).toMatch(/^200A MM - ATS beside MM - B2B panel behind - Pool on MM/);
+    expect(G.opsLoadCalc(v, []).some(o => o.id === 'mgd_pool')).toBe(true);   // the pool comes off the generator load
+  });
+
   test('riser layouts rank against what was heard; file names match the packs', () => {
     const G = rules(); const idx = JSON.parse(read('risers/index.json'));
     expect(idx.count).toBe(1326);
@@ -755,4 +790,26 @@ test('speech from video: recording with sound is written out on the phone when y
   expect(await page.evaluate(() => speechFromMedia(new Blob(['x'], { type: 'video/mp4' }), { name: 'yard.mov' }))).toBe(false);
   await expect(page.locator('#speechBox')).toContainText('Couldn’t write out the speech on this phone (out of memory)');
   await expect(page.locator('#speechBox')).toContainText('Voice Memos');
+});
+
+test('Property Lookup: typing the address on the summary looks it up too, and a mistyped jurisdiction is flagged', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await page.route(/\/property-lookup\/\?walkthrough=1/, r => r.fulfill({ contentType: 'text/html', body: `<!doctype html><input id="addr"><script>
+    var _lookupActive = 0; window.__exportData = null; window.__lastCity = ''; window.__lastCounty = 'COLLIER'; window.__cityIsPostal = false;
+    async function doSearch(){ window.parent.__plSearched = document.getElementById('addr').value; _lookupActive++; await new Promise(r => setTimeout(r, 500));
+      window.__exportData = { address: '15697 GENOVA DR', county: 'Collier', municipality: '', municipalityLegal: '', zoning: 'PUD', floodZone: 'X', sqft: '2200' }; _lookupActive--; }
+    function _sbLoad(){ return Promise.resolve(); } function setbacksFor(){ return null; }
+  </script>` }));
+  await page.evaluate(() => { try { localStorage.removeItem('aog_genpack_job_v1'); } catch (e) {} });
+  await page.reload(); await page.waitForTimeout(400);
+  await page.fill('#transcript', 'Customer is Harcum.');
+  await page.click('#readBtn');
+  await page.evaluate(() => document.querySelectorAll('#summaryCard details').forEach(d => { d.open = true; }));
+  await page.fill('[data-k="jurisdiction"]', 'Collier couty'); await page.locator('[data-k="jurisdiction"]').dispatchEvent('change');
+  await page.fill('[data-k="address"]', '15697 Genova Dr'); await page.locator('[data-k="address"]').dispatchEvent('change');
+  await expect(page.locator('#propBox')).toContainText('Collier County', { timeout: 15000 });
+  expect(await page.evaluate(() => window.__plSearched)).toBe('15697 Genova Dr');
+  await expect(page.locator('#flagList')).toContainText('Jurisdiction is “Collier couty” but Property Lookup says “Collier County”');
+  await expect(page.locator('[data-k="sqft"]')).toHaveValue('2200');            // blanks filled from the lookup
 });

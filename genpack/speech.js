@@ -50,35 +50,43 @@
     var r = await off.startRendering(); return r.getChannelData(0);
   }
 
-  // Cut long recordings into ~2.5-minute blocks at the quietest moment near each cut, so no word is split.
+  /* Cut the recording into pieces of 12–24 s at the quietest moment, trim the silence off each end, and
+     skip pieces with no voice. Whisper's own timestamp mode returns NOTHING for a piece that starts with a few
+     seconds of quiet — the pauses of a walk-through — which is what dropped the end of longer videos. So each
+     piece is heard as plain text, and its place in the video comes from where the piece was cut. (Whisper works
+     on 30-second windows whatever the length, so fewer, longer pieces are faster.) */
+  var SR = 16000, FR = 1600;   // 100 ms frames
+  function frameRms(a, i) { var e = 0, n = Math.min(FR, a.length - i); for (var k = 0; k < n; k++) e += a[i + k] * a[i + k]; return n ? Math.sqrt(e / n) : 0; }
   function blocks(a) {
-    var SR = 16000, size = 150 * SR, out = [], at = 0;
+    var out = [], at = 0;
     while (at < a.length) {
-      var end = Math.min(a.length, at + size);
+      var end = Math.min(a.length, at + 24 * SR);
       if (end < a.length) {
         var best = end, low = Infinity;
-        for (var c = end - 4 * SR; c < end + 4 * SR && c + 1600 < a.length; c += 800) {
-          var e = 0; for (var i = c; i < c + 1600; i++) e += a[i] * a[i];
-          if (e < low) { low = e; best = c + 800; }
-        }
+        for (var c = at + 12 * SR; c + FR <= at + 24 * SR && c + FR < a.length; c += FR / 2) { var r = frameRms(a, c); if (r < low) { low = r; best = c + FR / 2; } }
         end = best;
       }
-      out.push([at, end]); at = end;
+      // trim quiet ends; skip a piece with no voice in it
+      var peak = 0; for (var j = at; j < end; j += FR) peak = Math.max(peak, frameRms(a, j));
+      if (peak > 0.006) {
+        var thr = Math.max(0.004, peak * 0.12), s0 = at, e0 = end;
+        while (s0 + FR < e0 && frameRms(a, s0) < thr) s0 += FR;
+        while (e0 - FR > s0 && frameRms(a, e0 - FR) < thr) e0 -= FR;
+        out.push([Math.max(at, s0 - 3 * FR), Math.min(end, e0 + 3 * FR)]);
+      }
+      at = end;
     }
     return out;
   }
 
   async function run(which, a, opts) {
-    var asr = await load(which, opts.onProgress), segs = [], SR = 16000, B = blocks(a), total = a.length / SR;
+    var asr = await load(which, opts.onProgress), segs = [], B = blocks(a), total = a.length / SR;
     for (var b = 0; b < B.length; b++) {
       if (opts.signal && opts.signal.aborted) break;
       if (opts.onProgress) opts.onProgress({ phase: 'transcribe', model: MODELS[which].name, done: B[b][0] / SR, total: total });
-      var off = B[b][0] / SR, r = await asr(a.subarray(B[b][0], B[b][1]), { chunk_length_s: 30, stride_length_s: 5, return_timestamps: true });
-      (r.chunks || [{ text: r.text, timestamp: [0, (B[b][1] - B[b][0]) / SR] }]).forEach(function (c) {
-        var t = String(c.text || '').trim(); if (!t || /^\[.*\]$|^\(.*\)$/.test(t)) return;   // "[BLANK_AUDIO]", "(wind)"
-        var s = c.timestamp && c.timestamp[0] != null ? c.timestamp[0] : 0, e = c.timestamp && c.timestamp[1] != null ? c.timestamp[1] : s + 2;
-        segs.push({ text: t, start: off + s, end: off + e });
-      });
+      var r = await asr(a.slice(B[b][0], B[b][1]));
+      var t = String(r && r.text || '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();   // "[BLANK_AUDIO]", "(wind)"
+      if (t) segs.push({ text: t, start: B[b][0] / SR, end: B[b][1] / SR });
     }
     return { text: segs.map(function (s) { return s.text; }).join(' ').replace(/\s+/g, ' ').trim(), segments: segs, model: MODELS[which].name, seconds: total, stopped: !!(opts.signal && opts.signal.aborted) };
   }

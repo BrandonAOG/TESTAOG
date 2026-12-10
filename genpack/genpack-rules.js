@@ -97,12 +97,14 @@
     ['Service', 'panelIssues', 'Panel problems seen', 'text'],
     ['Service', 'panelLoc', 'Panel inside / outside', 'select', ['inside', 'outside']],
     ['Service', 'panelSameWall', 'Panel on meter wall', 'select', YN],
+    ['Service', 'swLoc', 'Transfer switch goes', 'select', ['at the meter', 'back-to-back with panel', 'inside']],
     ['Service', 'meterConduit', 'Meter → panel conduit', 'select', ['wall', 'underground']],
     ['Service', 'utilitySide', 'Utility comes from', 'select', ['left', 'right']],
     ['Service', 'workspace', 'Under meter / 36" space', 'text'],
     ['Service', 'grounding', 'Grounding (riser)', 'select', ['Ufer', 'Rods']],
     ['Service', 'groundingUpdate', 'Grounding needs updating', 'select', YN],
     ['Service', 'hasPool', 'Pool / pool panel', 'select', YN],
+    ['Service', 'poolFeed', 'Pool panel fed from', 'select', ['meter main', 'Panel A']],
     ['Loads', 'range', 'Range / cooktop', 'select', ['electric', 'gas']],
     ['Loads', 'ovens', 'Ovens', 'select', ['electric', 'gas']],
     ['Loads', 'dryer', 'Dryer', 'select', ['electric', 'gas']],
@@ -233,6 +235,24 @@
     if (pb) put('panelBrand', pb);
     put('panelIssues', grab(/\bpanel (?:issues|problems)[:,]?\s+(.+?)\./));
     if ((r = m(/\bpanel[:,]?\s+[^.]*?\b(inside|outside)\b/))) put('panelLoc', r[1]);
+    // Where the transfer switch goes, said however it's said: "we're putting the transfer switch here" at the meter,
+    // "switch goes back to back with the panel", "ATS inside next to the panel". "Here" takes the place from what was just talked about.
+    (function () {
+      var sents = t.split(/(?<=[.!?])\s+|\n+/), place = null;
+      var where = function (x) {
+        if (/back[- ]?to[- ]?back|behind the panel|other side of the (?:panel|wall)|drill(?:ed)? through/.test(x)) return 'back-to-back with panel';
+        if (/\binside\b|in the garage|next to the panel|beside the panel/.test(x)) return 'inside';
+        if (/(?:next to|beside|by|right of|left of|under|below|at|on) the meter|meter wall|\bmeter\b/.test(x)) return 'at the meter';
+        return null;
+      };
+      sents.forEach(function (x, i) {
+        if (!/\b(?:transfer switch|ats|switch)\b/.test(x) || !/\b(?:put|putting|goes|go|going|mount|mounted|install|installed|installing|place|placed|placing|located|location|be|here|there)\b/.test(x)) return;
+        var w = where(x.replace(/\b(?:transfer )?switch(?:es)?\b.*?\b(?:here|there)\b/, ''));
+        if (!w && /\bhere\b|\bthere\b|this wall|right here/.test(x)) for (var k = i - 1; k >= Math.max(0, i - 3) && !w; k--) w = where(sents[k]);
+        if (w) place = w;
+      });
+      if (place) put('swLoc', place);
+    })();
     if (/same wall as the meter/.test(t)) put('panelSameWall', /not (?:on )?(?:the )?same wall/.test(t) ? 'no' : 'yes');
     if ((r = m(/conduit from the meter to the panel goes\s*(up into the wall|into the wall|underground)/))) put('meterConduit', /under/.test(r[1]) ? 'underground' : 'wall');
     if ((r = m(/utility comes from the (left|right)/))) put('utilitySide', r[1]);
@@ -283,7 +303,8 @@
     if ((r = m(/\bcrosses\s+(?:the\s+|a\s+)?(driveway|sidewalk|slab)/))) put('crosses', r[1]);
     if ((r = m(/\bstraight run[:,]?\s*(\d+)\s*(?:feet|foot|ft)/))) put('straightRunFt', +r[1]);
     if (/\b(update (the )?grounding|grounding (needs|need) (to be )?updat|grounding update)/.test(t)) put('groundingUpdate', 'yes');
-    if ((r = m(/\b(ufer|ground rods?|rods)\b/))) put('grounding', r[1] === 'ufer' ? 'Ufer' : 'Rods');
+    // Speech-to-text often writes "Ufer" as Uber / ufa / oofer / hoofer / you fur — all mean the concrete-encased electrode.
+    if ((r = m(/\b(ufer|ufa|uffer|oofer|hoofer|you ?f[eu]r|uber ground|ground(?:ing)? (?:is|was)? ?uber|concrete[- ]encased|ground rods?|rods)\b/))) put('grounding', /rod/.test(r[1]) ? 'Rods' : 'Ufer');
     if ((r = m(/\bgen[- ]?pro\b/))) put('wireMethod', 'Gen-Pro');
     if ((r = m(/\b(aluminum|copper)\b/))) put('wireMat', r[1] === 'copper' ? 'CU' : 'AL');
     if ((r = m(/\be-?stop\s+(?:at|on|goes)\s+(.+?),\s*run\s*(\d+)\s*(?:feet|foot|ft)/))) {
@@ -331,6 +352,27 @@
     put('controlRun', grab(/\bcontrol run[:,]?\s+(.+?)\./));
     put('backedUpPanel', grab(/\bbacked[- ]up panel[^:]*:\s*(.+?)\./));
     put('notes', grab(/\bnote[:,]\s+(.+?)(?:\s*end of walk|$)/));
+    // ---- Plain talk, for walk-throughs not read off the script ("This is a 22 kW air cooled generator. This is a 200 amp
+    // ABB panel… the electrical run will be 35 feet along the wall…"). Only fills what the script words didn't.
+    function fill(k, val) { if (v[k] === undefined && val !== undefined && val !== null && val !== '' && !(typeof val === 'number' && !isFinite(val))) put(k, val); }
+    if ((r = m(/\b(\d{2}(?:\.\d)?)\s*(?:kw|k\.?w\.?|kilowatts?)\b/))) fill('genKw', +r[1]);
+    if ((r = m(/\b(generac|kohler|rehlko|briggs|cummins|champion)\b/))) fill('genBrand', /generac/.test(r[1]) ? 'Generac' : /kohler|rehlko/.test(r[1]) ? 'Kohler' : 'Other');
+    if ((r = m(/\b(\d{3})\s*(?:amps?|a)\s+(?:meter(?:[- ]main)?|service|main breaker|disconnect)\b/))) fill('svcAmps', r[1]);
+    var PB = 'square ?d|siemens|eaton|cutler[- ]hammer|general electric|g\\.?e\\.?|abb|murray|federal pacific|fpe|zinsco|sylvania|challenger|pushmatic|bulldog|westinghouse|homeline|leviton|thomas (?:&|and) betts|crouse[- ]hinds|wadsworth|ite';
+    if ((r = new RegExp('\\b(' + PB + ')\\b(?:\\s+\\w+){0,2}?\\s+(?:panel|load ?center|breaker box)').exec(t))) fill('panelBrand', orig(r.index, r[1].length));
+    if (/\bback[- ]?to[- ]?back with (?:the )?panel|panel (?:is )?(?:right )?behind (?:the )?meter|meter (?:is )?(?:right )?behind (?:the )?panel/.test(t)) { fill('panelSameWall', 'yes'); fill('panelLoc', 'inside'); }
+    if ((r = m(/\b(?:electrical|electric|wire|generator|power) run[^.]*?(\d+)\s*(?:feet|foot|ft)\b([^.]*)/))) {
+      fill('runFt', +r[1]);
+      var rt = r[0]; fill('runType', /attic/.test(rt) ? 'attic' : /under ?ground|trench|bur(?:y|ied)/.test(rt) ? 'underground' : /along the wall|on the wall|above ground|wall/.test(rt) ? 'above ground' : undefined);
+    }
+    if ((r = m(/\b(\d+(?:\.\d+)?)\s*(?:feet|foot|ft)\s+(?:away )?from (?:the |a )?window/))) fill('windowFt', +r[1]);
+    if ((r = m(/\b(\d+(?:\.\d+)?)\s*(?:feet|foot|ft)\s+(?:away )?from (?:the |a )?door/))) fill('doorFt', +r[1]);
+    if (/\bpool\b/.test(t)) {
+      fill('hasPool', 'yes');
+      if (/(?:not|n't|won't) (?:be )?back(?:ing)? ?up (?:the )?pool|pool (?:is |will be )?not (?:being )?backed/.test(t)) fill('managedLoads', 'pool not backed up');
+      var ps = (t.match(/[^.]*\bpool\b[^.]*/g) || []).join(' ');
+      if (/meter[- ]?main|\bmeter\b/.test(ps)) fill('poolFeed', 'meter main'); else if (/\bpanel a\b|from (?:the )?(?:main )?panel|out of (?:the )?panel/.test(ps)) fill('poolFeed', 'Panel A');
+    }
     if (v.fuel === 'ng' && !v.tankGal) { /* no tank on NG */ }
     if (v.swType === undefined && v.genBrand === 'Kohler') { v.swType = 'Kohler'; src.swType = 'rule'; }
     if (v.swType === undefined && v.swCount) { v.swType = 'ASE'; src.swType = 'rule'; }
@@ -914,8 +956,15 @@
       if (v.runType === 'attic' && p.feed === 'attic') s += 2;
       if (v.runType === 'underground' && p.feed === 'underground') s += 2;
       if (pool ? p.pool !== 'none' : p.pool === 'none') s += 2;
+      if (pool && v.poolFeed === 'meter main' && /on MM/.test(p.pool)) s += 3;
+      if (pool && v.poolFeed === 'Panel A' && /from Panel A/.test(p.pool)) s += 3;
+      if (pool && /on MM/.test(p.pool) && v.runType && new RegExp(v.runType === 'attic' ? 'Attic' : 'UG').test(p.pool)) s += 1;
       if (v.panelLoc === 'inside' && p.loc === 'inside') s += 1;
       if (v.panelLoc === 'outside' && /beside|B2B/.test(p.loc)) s += 1;
+      // where the estimator said the switch goes outweighs everything but the service and meter type
+      if (v.swLoc === 'at the meter' && /beside meter|right of meter|each side of meter|at meter|J-box under meter/.test(p.loc)) s += 7;
+      if (v.swLoc === 'back-to-back with panel' && /B2B side by side|true B2B drilled/.test(p.loc)) s += 7;
+      if (v.swLoc === 'inside' && p.loc === 'inside') s += 7;
       return { layout: l.layout, pack: l.pack, files: l.files, parts: p, score: s, i: i };
     }).sort(function (a, b) { return b.score - a.score || a.i - b.i; });
   }
@@ -923,6 +972,7 @@
   function riserNotes(v, layout) {
     var p = layoutParts(layout), w = wireFor(v), out = [];
     if (/meter main|disconnect/.test(p.meter)) out.push('Write on the riser: "ASE switch installed as non-service-entrance (bond removed)."');
+    if (p.loc === 'beside meter' && p.feed === 'B2B panel behind') out.push('This layout has Panel A right behind the meter wall. If the panel is somewhere else, the feeder run on the riser needs changing by hand.');
     if (!w.needsSheet) out.push('Write the sheet sizes on it: ' + w.text + '.');
     out.push('Sheet sizes win over the printed riser (Riser library decisions 12/8/26).');
     out.push('Risers still say NFPA 70 2020 — update after Jan 1, 2027.');
@@ -1336,6 +1386,8 @@
       if (a.kw != null) o.push({ id: 'sh' + k, opt: a.kw + ' kw', label: 'AHU ' + k + ' ' + a.kw + ' kW strips' });
       if (/a\/?c|ahu|hvac|air/.test(managed) && (a.tons != null) && (/both|all/.test(managed) || managed.indexOf(String(k)) >= 0)) o.push({ id: 'mgd_ahu' + k });
     }
+    // "pool not backed up" / "managed: pool" — the pool sub-panel comes off the generator load
+    if (/\bpool\b/.test(managed)) { o.push({ id: 'has_pool', check: true, label: 'Pool' }); o.push({ id: 'mgd_pool', label: 'Pool not backed up' }); }
     if (v.dryer) o.push({ id: 'gas_dry1', check: v.dryer === 'gas' });
     if (v.range) o.push({ id: 'gas_range_1', check: v.range === 'gas' });
     if (v.waterHeater) o.push({ id: 'gas_wh', check: v.waterHeater === 'gas' });

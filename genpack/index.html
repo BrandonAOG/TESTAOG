@@ -863,6 +863,11 @@ function aiPrompt(){
   "panelBrand: from the panel's label or dead-front (e.g. Square D, Siemens, Eaton, GE, Federal Pacific, Zinsco, Challenger, Pushmatic). "+
   "panelIssues: anything wrong you can see in the panel pictures, in a few words: double-tapped breakers, scorching or melted insulation, corrosion or water, "+
   "aluminum branch wiring, split-bus / no main breaker, no open spaces, missing dead-front or knockouts. "+
+  "swLoc: where the estimator says the transfer switch will go — 'at the meter' (beside / next to / under the meter, on the meter wall, or 'here' while standing at the meter), "+
+  "'back-to-back with panel' (outside, on the other side of the wall from Panel A), or 'inside' (inside, next to the panel). "+
+  "grounding: from the pictures at the meter / service. Ufer = the grounding electrode conductor (usually bare copper, sometimes green) comes straight out of the slab, foundation or "+
+  "stucco at the base of the wall near the meter with no rod in sight (often a stub through a plastic sleeve or a small box). Rods = the conductor goes down into the dirt to a ground rod, "+
+  "usually with an acorn or bronze clamp at or just under grade. If you can't see where it ends, leave grounding out and say so in flags. "+
   "meterType: from the meter / main breaker picture. In flags, list anything unreadable, anything you are unsure of, and anything that often causes trouble "+
   "(AC units, hose bibs, windows, gas meter near the generator, panel brand recalls).";
 }
@@ -953,6 +958,8 @@ function renderSummary(){
       row.classList.remove('ai'); row.classList.toggle('missing', req && val==='');
       b.className='src '+(val===''?(req?'missing':''):'typed'); b.textContent= val===''?(req?'missing':'—'):'typed';
       if(k==='fuel'||k==='genBrand') renderSummary(); else renderFlags();
+      // A typed (or fixed) address runs Property Lookup on its own, same as the 📍 pick does.
+      if(k==='address' && val && !(job.prop && sameAddr(job.prop.addr, val)) && !plBusy) lookupProperty(val);
     });
   });
   renderFlags();
@@ -969,6 +976,8 @@ function summaryFlags(){
   var pr=job.prop&&job.prop.f;
   if(pr && pr.floodZone && !isBlank(v.floodZone) && job.src.floodZone!=='lookup' && String(v.floodZone).split(/\s/)[0].toUpperCase()!==String(pr.floodZone).split(/\s/)[0].toUpperCase())
     out.push({cls:'bad',t:'Flood zone is '+v.floodZone+' but Property Lookup says '+pr.floodZone+' for this parcel.'});
+  if(pr && pr.jurisdiction && !isBlank(v.jurisdiction) && job.src.jurisdiction!=='lookup' && String(v.jurisdiction).toLowerCase().replace(/[^a-z]/g,'')!==String(pr.jurisdiction).toLowerCase().replace(/[^a-z]/g,''))
+    out.push({cls:'bad',t:'Jurisdiction is “'+v.jurisdiction+'” but Property Lookup says “'+pr.jurisdiction+'” for this address. Clear the box to use Property Lookup’s.'});
   if(pr && job.prop.postal && job.src.jurisdiction==='lookup') out.push({cls:'',t:'Jurisdiction came from the mailing address (the city-limits service didn’t answer) — check it before permitting.'});
   if(job.gps && job.gps.verified && !isBlank(v.address) && job.src.address!=='gps' && !sameAddr(v.address, job.gps.value))
     out.push({cls:'bad',t:'Address is “'+v.address+'” but on site you verified “'+job.gps.value+'” — wrong job, or the wrong house?'});
