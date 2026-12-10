@@ -184,6 +184,12 @@ details.settings summary::before{content:'⚙ ';color:var(--accent)}
           <div><label for="model">Model</label><input type="text" id="model" placeholder="claude-sonnet-5-5"></div>
           <div style="display:flex;align-items:flex-end"><button class="btn small" style="width:100%" onclick="saveKey()">Save</button></div>
         </div>
+        <label for="speechModel" style="margin-top:12px">Speech from video (free, on this phone)</label>
+        <select id="speechModel" onchange="try{localStorage.setItem('aog_speech_model',this.value)}catch(e){}">
+          <option value="auto">Automatic — Base (~77 MB once), Tiny on low-memory phones</option>
+          <option value="base">Base (~77 MB once) — more accurate</option>
+          <option value="tiny">Tiny (~41 MB once) — faster, for older phones</option>
+        </select>
         <div class="hint">Model: <b>claude-sonnet-5-5</b> unless you want another. If Anthropic retires the one saved here, Walkthrough AI switches back to this one on its own. Same key as the old Walkthrough tool. It's kept only in this browser and sent only to Anthropic. Without a key Walkthrough AI still reads your narration; the key adds the survey, panel schedules and nameplates.</div>
       </div>
     </details>
@@ -216,7 +222,11 @@ details.settings summary::before{content:'⚙ ';color:var(--accent)}
     </div>
 
     <button class="btn" id="liveBtn" type="button" style="margin-top:14px" onclick="startLive()">🎥 Record walk-through (camera + narration)</button>
-    <div class="hint">Films and listens at the same time: your words become the transcript live, and Walkthrough AI grabs a picture each time you name a stop (meter, panel, switch space, generator spot…). The video is silent — the speech is already text.</div>
+    <label class="chk" style="display:flex;gap:8px;align-items:flex-start;margin-top:8px;text-transform:none;letter-spacing:0;font-weight:500;font-size:13px">
+      <input type="checkbox" id="liveSound" onchange="try{localStorage.setItem('aog_live_sound',this.checked?'1':'0')}catch(e){}" style="width:auto;margin-top:2px">
+      <span>🔊 Keep the sound in the video and write out what I said when I stop (no live words; free, on this phone)</span></label>
+    <div class="hint">Off: films and listens at the same time — your words become the transcript live, a picture is grabbed each time you name a stop (meter, panel, switch space, generator spot…), and the video is silent. On: the video keeps its sound; when you stop, the phone writes out what you said and takes each stop’s picture from the moment you said it. A video with sound added below is written out the same way.</div>
+    <div id="speechBox"></div>
 
     <label style="margin-top:14px">Walk-through narration</label>
     <div class="miccol">
@@ -304,6 +314,7 @@ details.settings summary::before{content:'⚙ ';color:var(--accent)}
 <script src="riser-pack.js"></script>
 <script>window.AOG_ISO_BASE = '../isos/';</script>
 <script src="iso-pack.js"></script>
+<script src="speech.js"></script>
 <script>
 'use strict';
 var $ = function (id) { return document.getElementById(id); };
@@ -322,7 +333,8 @@ function getKey(){ try{return (localStorage.getItem(K_KEY)||'').trim()}catch(e){
 function getModel(){ try{return (localStorage.getItem(K_MODEL)||DEFAULT_MODEL).trim()||DEFAULT_MODEL}catch(e){return DEFAULT_MODEL} }
 function refreshKeyState(){ var el=$('keyState'); if(getKey()){ el.textContent='✓ key saved'; el.className='keystate set'; } else { el.textContent='— no key yet'; el.className='keystate unset'; } }
 function saveKey(){ try{ localStorage.setItem(K_KEY,$('apiKey').value.trim()); localStorage.setItem(K_MODEL,($('model').value.trim()||DEFAULT_MODEL)); }catch(e){} refreshKeyState(); if(getKey()) $('setBlock').open=false; }
-(function(){ try{ $('apiKey').value=localStorage.getItem(K_KEY)||''; }catch(e){} $('model').value=getModel(); refreshKeyState(); })();
+(function(){ try{ $('apiKey').value=localStorage.getItem(K_KEY)||''; }catch(e){} $('model').value=getModel(); refreshKeyState();
+  try{ $('speechModel').value=localStorage.getItem('aog_speech_model')||'auto'; $('liveSound').checked=localStorage.getItem('aog_live_sound')==='1'; }catch(e){} })();
 
 /* ---------- job state (device only; pictures stay in memory) ---------- */
 var JOB_KEY = 'aog_genpack_job_v1';
@@ -424,12 +436,89 @@ $('photoInput').addEventListener('change', async function(e){
         setStatus('busy','Pulling still frames from the video…');
         var frames = await extractFrames(f, Math.max(1, Math.min(12, MAX_PICS - photos.length)));
         if(!frames.length) setStatus('err','Couldn’t read that video on this device — add photos instead.');
-        else { frames.forEach(function(fr){ if(photos.length<MAX_PICS) photos.push(fr); }); setStatus(null); }
+        else { frames.forEach(function(fr){ fr.fromVideo=f.name; if(photos.length<MAX_PICS) photos.push(fr); }); setStatus(null); }
+        if(window.AOGSpeech) videosToHear.push(f);
       } else if (photos.length < MAX_PICS) photos.push(await downscale(f,1600,0.8));
     }catch(err){ setStatus('err','Couldn’t read that file — try another.'); }
   }
   renderPhotos();
+  // Videos with sound: write out what was said (on the phone), one at a time, then read the job.
+  var heard=false;
+  while(videosToHear.length){ var vf=videosToHear.shift(); if(await speechFromMedia(vf, {snap:true, name:vf.name})) heard=true; }
+  if(heard) readJob();
 });
+var videosToHear=[];
+
+/* ---------- speech from a video, on the phone (genpack/speech.js) ----------
+   Writes out what was said, adds it to the transcript, and — when a stop is named — takes that stop's
+   picture from the video at the moment it was said (replacing the evenly spaced frames from that video).
+   Returns true when words were added. Never blocks the rest: any failure says so and offers the other ways. */
+var speechCtl=null;
+function fmtT(s){ s=Math.max(0,Math.round(s)); return Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); }
+async function speechFromMedia(media, opt){
+  opt=opt||{}; var box=$('speechBox'), ctl=new AbortController(); speechCtl=ctl;
+  var bar=function(pct, msg){ box.innerHTML='<div class="gpsc"><div style="display:flex;gap:8px;align-items:center"><span class="spin"></span><b style="flex:1">'+esc(msg)+'</b>'+
+    '<button type="button" class="btn small secondary" onclick="speechCtl&&speechCtl.abort()">Stop</button></div>'+
+    (pct!=null?'<div style="height:6px;background:var(--bg3);border-radius:4px;margin-top:8px;overflow:hidden"><div style="height:100%;width:'+Math.round(pct*100)+'%;background:#F97316"></div></div>':'')+'</div>'; };
+  var pref='auto'; try{ pref=localStorage.getItem('aog_speech_model')||'auto'; }catch(e){}
+  bar(null, 'Getting the sound out of '+(opt.name?'“'+opt.name+'”':'the video')+'…');
+  try{
+    var r=await AOGSpeech.transcribe(media, { pref:pref, signal:ctl.signal, onProgress:function(p){
+      if(p.phase==='download') bar(p.total?p.loaded/p.total:null, 'Downloading the '+p.model+' speech model — first time only ('+Math.round(p.loaded/1e6)+' of '+Math.round(p.total/1e6)+' MB)');
+      else if(p.phase==='transcribe') bar(p.total?p.done/p.total:null, 'Writing out what was said ('+p.model+') — '+fmtT(p.done)+' of '+fmtT(p.total));
+      else if(p.phase==='fallback') bar(null, 'Base didn’t fit on this phone — switching to Tiny…');
+    }});
+    if(r.silent){ box.innerHTML='<div class="hint">No speech in '+(opt.name?'“'+esc(opt.name)+'”':'that video')+' — it was used for pictures only.</div>'; return false; }
+    if(!r.text){ box.innerHTML='<div class="hint">Nothing was written out'+(r.stopped?' (stopped)':'')+'.</div>'; return false; }
+    var ta=$('transcript'); ta.value=(ta.value.replace(/\s+$/,'')+(ta.value.trim()?' ':'')+r.text).trim(); saveJob();
+    var got=opt.snap ? await snapStops(media, r.segments, opt.name) : 0;
+    box.innerHTML='<div class="hint" style="color:#22c55e">✓ Wrote out '+fmtT(r.seconds)+' of speech with Whisper '+esc(r.model)+(r.stopped?' (stopped early — kept what was done)':'')+(got?' · '+got+' stop picture'+(got>1?'s':'')+' taken from the moments you named them':'')+'. Check the transcript — it can mishear numbers.</div>';
+    return true;
+  }catch(e){
+    box.innerHTML='<div class="err">Couldn’t write out the speech on this phone ('+esc(String(e&&e.message||e).slice(0,140))+'). '+
+      (navigator.onLine===false?'The speech model downloads once with signal — try again with signal. ':'')+'You can still use 🎥 Record with live words, type or paste the transcript, or paste a Voice Memos transcript.</div>';
+    return false;
+  }finally{ speechCtl=null; }
+}
+// Each sentence that names a stop gets one picture, taken at the moment the stop's word is said.
+async function snapStops(media, segs, fromName){
+  var want=[], seen={};
+  (segs||[]).forEach(function(s){
+    var low=String(s.text).toLowerCase(), best=null;
+    STOPS.forEach(function(st){ var m=st[0].exec(low); if(m && (!best || m.index<best.at)) best={at:m.index,label:st[1]}; });
+    if(!best) return;
+    var t=s.start+(s.end-s.start)*Math.min(1, best.at/Math.max(1,low.length))+0.4;
+    if(seen[best.label]!=null && t-seen[best.label]<6) return; seen[best.label]=t;
+    want.push({t:t, label:best.label});
+  });
+  if(!want.length) return 0;
+  // the evenly spaced frames from this video make way for the stop pictures
+  if(fromName) photos=photos.filter(function(p){ return p.fromVideo!==fromName; });
+  var room=Math.max(0, MAX_PICS-photos.length); want=want.slice(0, room);
+  var frames=await framesAt(media, want.map(function(w){ return w.t; }));
+  var n=0; frames.forEach(function(fr,i){ if(fr){ fr.label=want[i].label; photos.push(fr); n++; } });
+  renderPhotos(); return n;
+}
+function framesAt(media, times){
+  return new Promise(function(resolve){
+    var v=document.createElement('video'); v.muted=true; v.playsInline=true; v.setAttribute('playsinline',''); v.preload='auto';
+    var url=URL.createObjectURL(media), out=[], done=false;
+    function finish(){ if(done) return; done=true; try{URL.revokeObjectURL(url)}catch(e){} resolve(out); }
+    var bail=setTimeout(finish, 30000);
+    function grab(t){ return new Promise(function(res){
+      var to=setTimeout(function(){ v.removeEventListener('seeked',on); out.push(null); res(); }, 5000);
+      function on(){ clearTimeout(to); v.removeEventListener('seeked',on);
+        try{ var max=1600, w=v.videoWidth, h=v.videoHeight, sc=Math.min(1,max/Math.max(w,h)); w=Math.round(w*sc); h=Math.round(h*sc);
+          var c=document.createElement('canvas'); c.width=w; c.height=h; c.getContext('2d').drawImage(v,0,0,w,h);
+          var d=c.toDataURL('image/jpeg',0.78); out.push({dataUrl:d,media:'image/jpeg',b64:d.split(',')[1]}); }catch(e){ out.push(null); }
+        res(); }
+      v.addEventListener('seeked',on); try{ v.currentTime=Math.min(t, (isFinite(v.duration)?v.duration-0.05:t)); }catch(e){ clearTimeout(to); out.push(null); res(); }
+    }); }
+    v.onloadedmetadata=async function(){ try{ await v.play(); v.pause(); }catch(e){} for(var i=0;i<times.length;i++){ if(done) break; await grab(times[i]); } clearTimeout(bail); finish(); };
+    v.onerror=function(){ clearTimeout(bail); finish(); };
+    v.src=url;
+  });
+}
 function extractFrames(file, cap){
   return new Promise(function(resolve){
     var v=document.createElement('video'); v.muted=true; v.defaultMuted=true; v.playsInline=true; v.setAttribute('playsinline',''); v.preload='auto';
@@ -534,7 +623,8 @@ function liveSnap(label){ liveFrame(label||'Picture'); }
 async function startLive(){
   var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){ setStatus('err','This browser can’t open the camera here.'); return; }
-  try{ live.stream=await navigator.mediaDevices.getUserMedia({ video:{ facingMode:{ideal:'environment'}, width:{ideal:1920}, height:{ideal:1080} }, audio:false }); }
+  live.sound = !!($('liveSound') && $('liveSound').checked && window.AOGSpeech);
+  try{ live.stream=await navigator.mediaDevices.getUserMedia({ video:{ facingMode:{ideal:'environment'}, width:{ideal:1920}, height:{ideal:1080} }, audio:live.sound }); }
   catch(e){ setStatus('err','Camera permission was denied or the camera is busy.'); return; }
   var o=liveOverlay(); o.style.display='flex'; var v=$('liveVid'); v.srcObject=live.stream; try{ await v.play(); }catch(e){}
   if(!(job.gps && job.gps.verified) && !gpsPending) gpsLocate(true);   // asks "which house?" — answered when recording stops
@@ -563,7 +653,8 @@ async function startLive(){
   };
   window._onCaption=function(part){ $('liveSaid').innerHTML=esc(live.heard)+(part?' <span style="opacity:.6">'+esc(part)+'</span>':''); };
   window._onHeard=function(t){ live.heard=t.trim(); $('liveSaid').textContent=live.heard; };
-  if(SR){ if(!recWant){ recWant=true; startRec(SR); } }
+  if(live.sound) $('liveSaid').textContent='Recording with sound — say the stops as you go; your words are written out when you stop. 📸 Snap still works.';
+  else if(SR){ if(!recWant){ recWant=true; startRec(SR); } }
   else $('liveSaid').textContent='Live narration isn’t supported in this browser — pictures only. Type or paste the transcript after.';
 }
 function stopLive(){
@@ -577,9 +668,11 @@ function stopLive(){
     if(live.chunks.length){
       live.blob=new Blob(live.chunks,{type:live.chunks[0].type||'video/mp4'});
       var ext=/mp4/.test(live.blob.type)?'mp4':'webm';
-      $('liveSave').innerHTML='<div class="hint">Walk-through video recorded ('+(live.blob.size/1048576).toFixed(1)+' MB, no sound). <a href="#" id="liveDl">⤓ Save the video</a> — it isn\'t kept after you leave this page.</div>';
+      $('liveSave').innerHTML='<div class="hint">Walk-through video recorded ('+(live.blob.size/1048576).toFixed(1)+' MB, '+(live.sound?'with sound':'no sound')+'). <a href="#" id="liveDl">⤓ Save the video</a> — it isn\'t kept after you leave this page.</div>';
       $('liveDl').onclick=function(ev){ ev.preventDefault(); var a=document.createElement('a'); a.href=URL.createObjectURL(live.blob); a.download='Walk-through '+((job.v&&job.v.customer)||new Date().toLocaleDateString())+'.'+ext; document.body.appendChild(a); a.click(); a.remove(); };
     }
+    // With sound: write out the recording on the phone first, take each stop's picture from that moment, then read.
+    if(live.sound && live.blob){ speechFromMedia(live.blob, {snap:true}).then(function(){ if($('transcript').value.trim() || photos.length || job.est) readJob(); }); return; }
     // Straight on to the read — no extra tap. (One AI read when a key is set; the summary is still yours to confirm.)
     if($('transcript').value.trim() || photos.length || job.est) readJob();
     else setStatus('info','Recorded '+photos.length+' picture'+(photos.length===1?'':'s')+' but nothing was heard — type or paste the transcript, then tap ✨ Read the walk-through.');

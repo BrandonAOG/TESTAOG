@@ -709,3 +709,39 @@ test('managed load calc: with no managed loads named, it sheds the ACs first, th
   await expect(page.locator('#lcOut')).toContainText('Load management picked for you');
   expect(await page.evaluate(() => pkg.lcPdf.map(f => f.managed))).toEqual([true, false]);
 });
+
+test('speech from video: recording with sound is written out on the phone when you stop, then read; a failure says what else to do', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await page.addInitScript(() => {
+    window.__asked = [];
+    navigator.mediaDevices.getUserMedia = async (c) => { window.__asked.push(c);
+      const cv = document.createElement('canvas'); cv.width = 320; cv.height = 180; const g = cv.getContext('2d'); let n = 0;
+      setInterval(() => { g.fillStyle = `hsl(${n++ * 7 % 360},60%,50%)`; g.fillRect(0, 0, 320, 180); }, 50);
+      const s = cv.captureStream(10);
+      if (c.audio) { const ac = new AudioContext(), o = ac.createOscillator(), d = ac.createMediaStreamDestination(); o.connect(d); o.start(); d.stream.getAudioTracks().forEach(t => s.addTrack(t)); }
+      return s; };
+    window.SpeechRecognition = class { start() { window.__liveDictation = true; } stop() {} };
+    try { localStorage.removeItem('aog_genpack_job_v1'); localStorage.setItem('aog_live_sound', '1'); } catch (e) {}
+  });
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await expect(page.locator('#liveSound')).toBeChecked();                  // the choice is remembered
+  // Whisper itself needs the model download (Hugging Face), so the test stands in for it
+  await page.evaluate(() => { AOGSpeech.transcribe = async (blob, o) => { window.__heardBlob = blob.size;
+    o.onProgress({ phase: 'download', model: 'Base', loaded: 40e6, total: 77e6 }); o.onProgress({ phase: 'transcribe', model: 'Base', done: 0, total: 9 });
+    return { text: 'Address 1234 Example Lane, Naples. Service two hundred amp. Meter main.', model: 'Base', seconds: 9,
+      segments: [{ text: 'Address 1234 Example Lane, Naples.', start: 0.2, end: 2.5 }, { text: 'Service two hundred amp. Meter main.', start: 2.6, end: 5 }] }; }; });
+  await page.click('#liveBtn'); await page.waitForTimeout(2500);
+  expect(await page.evaluate(() => window.__asked[0].audio)).toBe(true);   // the video keeps its sound
+  expect(await page.evaluate(() => !!window.__liveDictation)).toBe(false);                  // no live dictation fighting for the mic
+  await page.click('.lv-btn.stop');
+  await expect(page.locator('#speechBox')).toContainText('Wrote out 0:09 of speech with Whisper Base', { timeout: 15000 });
+  expect(await page.evaluate(() => window.__heardBlob)).toBeGreaterThan(0);
+  await expect(page.locator('#transcript')).toHaveValue(/Address 1234 Example Lane, Naples\. Service two hundred amp/);
+  await expect(page.locator('#summaryCard')).toBeVisible();                                  // read on its own
+  await expect(page.locator('[data-k="svcAmps"]')).toHaveValue('200');
+  // when it can't run (old phone, no signal for the first download…) it says what else works
+  await page.evaluate(() => { AOGSpeech.transcribe = async () => { throw new Error('out of memory'); }; });
+  expect(await page.evaluate(() => speechFromMedia(new Blob(['x'], { type: 'video/mp4' }), { name: 'yard.mov' }))).toBe(false);
+  await expect(page.locator('#speechBox')).toContainText('Couldn’t write out the speech on this phone (out of memory)');
+  await expect(page.locator('#speechBox')).toContainText('Voice Memos');
+});
