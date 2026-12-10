@@ -242,6 +242,14 @@ test.describe('rules (no browser)', () => {
     expect(G.parseScript('The existing 500 gallon tank is buried in the front yard, the dome is by the driveway.').v.tankPlace).toBe('UG');
   });
 
+  test('pool: "no pool" / "I don\'t see pool heat" is no, pool equipment named is yes', () => {
+    const G = rules(), pool = t => G.parseScript(t).v.hasPool;
+    expect(pool("I don't see pool heat or anything on this side.")).toBe('no');
+    expect(pool('There is no pool.')).toBe('no');
+    expect(pool('The pool pump is on the left side.')).toBe('yes');
+    expect(pool('Panel is in the garage.')).toBeUndefined();
+  });
+
   test('riser layouts rank against what was heard; file names match the packs', () => {
     const G = rules(); const idx = JSON.parse(read('risers/index.json'));
     expect(idx.count).toBe(1326);
@@ -618,6 +626,7 @@ test('load calc: loads read off panel schedules and nameplates land in the Load 
   expect(await open(page, '/genpack/')).toEqual([]);
   await readExample(page);
   expect(await page.evaluate(() => job.loads.length)).toBe(7);
+  expect(await page.evaluate(() => job.v.hasPool)).toBe('yes');   // pool pump on the schedule → there's a pool
   await confirmJob(page);
   await expect(page.locator('#lcOut')).toContainText('7 loads from panel schedules');
   await expect(page.locator('#lcOut')).toContainText('Standard house loads in the calc: Water heater 4,500 VA');

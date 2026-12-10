@@ -386,7 +386,7 @@
     if ((r = m(/\b(\d+)\s*(?:feet|foot|ft)\b[^.]*?\b(?:poly|polly|holly|pe)\s*(?:line|run|pipe)?\b/)) || (r = m(/\b(?:poly|polly|holly)\s*(?:line|run|pipe)\b[^.]*?\b(\d+)\s*(?:feet|foot|ft)\b/))) fill('gasPolyFt', +r[1]);
     if (/\b(?:propane |lp |gas )?tank\b[^.]*\b(?:under ?ground|buried|dome|lid|in the ground)\b|\b(?:under ?ground|buried|in[- ]ground) (?:propane |lp )?tank\b/.test(t)) fill('tankPlace', 'UG'); else if (/\babove[- ]?ground (?:propane |lp )?tank\b/.test(t)) fill('tankPlace', 'AG');
     if ((r = m(/\b(\d+(?:\.\d+)?)\s*(?:feet|foot|ft)\s+(?:away )?from (?:the |a )?door/))) fill('doorFt', +r[1]);
-    if (/\b(?:no|don'?t see (?:a |any )?|doesn'?t have (?:a )?|there'?s no )pool\b/.test(t)) fill('hasPool', 'no');
+    if (/\b(?:no |don'?t see (?:a |any )?|doesn'?t have (?:a )?|there'?s no |there is no )pool\b/.test(t)) fill('hasPool', 'no');
     if (/\bpool\b/.test(t) && v.hasPool !== 'no') {
       fill('hasPool', 'yes');
       if (/(?:not|n't|won't) (?:be )?back(?:ing)? ?up (?:the )?pool|pool (?:is |will be )?not (?:being )?backed/.test(t)) fill('managedLoads', 'pool not backed up');

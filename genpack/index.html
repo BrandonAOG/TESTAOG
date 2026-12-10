@@ -842,6 +842,8 @@ async function readJob(){
   } else if (!key && (photos.length || survey)) { setStatus('err',(photos.length?photos.length+' picture'+(photos.length>1?'s':''):'')+(photos.length&&survey?' and ':'')+(survey?'the survey':'')+(photos.length+(survey?1:0)>1?' weren’t':' wasn’t')+' read — reading pictures and documents needs the AI key (⚙ AI setup at the top). The summary below is from '+[text?'the narration':'', job.est?'the Estimate':''].filter(Boolean).join(' and ')+(text||job.est?'':'nothing yet')+'.'); $('setBlock').open=true; }
   else setStatus(null);
   G.syncAppliances(job.v, job.src);   // a gas appliance on the Gas list is a gas load in the load calc
+  // pool equipment read off the panel schedule / nameplates means there is a pool
+  if(isBlank(job.v.hasPool) && (job.loads||[]).some(function(L){ return /^pool_|^spa_/.test(L.type); })){ job.v.hasPool='yes'; job.src.hasPool='ai'; }
   saveJob(); renderSummary();
   if(!isBlank(job.v.address) && !(job.prop && sameAddr(job.prop.addr, job.v.address)) && !plBusy) lookupProperty(job.v.address);
   $('summaryCard').scrollIntoView({behavior:'smooth',block:'start'});
@@ -868,6 +870,8 @@ function aiPrompt(){
   "aluminum branch wiring, split-bus / no main breaker, no open spaces, missing dead-front or knockouts. "+
   "swLoc: where the estimator says the transfer switch will go — 'at the meter' (beside / next to / under the meter, on the meter wall, or 'here' while standing at the meter), "+
   "'back-to-back with panel' (outside, on the other side of the wall from Panel A), or 'inside' (inside, next to the panel). "+
+  "hasPool: 'yes' if any picture shows a pool, spa, screened pool cage, pool equipment pad (pump, filter, heater) or a pool sub-panel, or the panel schedule has a pool breaker; "+
+  "'no' only if the walk-through says there is none. poolFeed: 'meter main' or 'Panel A' if you can see where the pool panel is fed from. "+
   "grounding: from the pictures at the meter / service. Ufer = the grounding electrode conductor (usually bare copper, sometimes green) comes straight out of the slab, foundation or "+
   "stucco at the base of the wall near the meter with no rod in sight (often a stub through a plastic sleeve or a small box). Rods = the conductor goes down into the dirt to a ground rod, "+
   "usually with an acorn or bronze clamp at or just under grade. If you can't see where it ends, leave grounding out and say so in flags. "+
