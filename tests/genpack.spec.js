@@ -1018,7 +1018,10 @@ test('draft site plan opens in the Site Annotator on the survey with the markups
   const tap = (fx, fy) => plan.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
   await tap(0.4, 0.45); await expect(bar).toContainText('meter / transfer switch');
   await tap(0.55, 0.6); await expect(bar).toContainText('LP tank');
-  await tap(0.3, 0.3);
+  await tap(0.3, 0.3); await expect(bar).toContainText('bend in the gas line');
+  await expect(plan.locator('#aog-plan-skip')).toBeHidden();
+  await tap(0.3, 0.45); await expect(bar).toContainText('1 bend');           // the poly run goes around the house
+  await plan.click('#aog-plan-done');
   await expect(plan.locator('#aog-plan-bar')).toHaveCount(0);
   await expect(plan.locator('#toast')).toContainText('Draft site plan placed', { timeout: 10000 });
   await expect(plan.locator('#cust-addr')).toHaveValue(/1234 Example Lane/);

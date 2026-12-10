@@ -3781,11 +3781,16 @@ function _aogPlacePlan(P){var W=baseCv.width,H=baseCv.height,ppp=_swPxPerPt(),K=
  if(P.meterLabel)steps.push({k:"meter",ask:"the electric meter",put:function(p){equip(/main/i.test(P.meterLabel)?"metermain":"meter",p,9)},lbl:function(p){label(p,null,P.meterLabel,RED)}});
  if(P.ngMeter)steps.push({k:"ngMeter",ask:"the gas meter",put:function(p){equip("ngmeter",p,10)},lbl:function(p){label(p,null,"NG Meter",BLUE)}});
  if(P.tank)steps.push({k:"tank",ask:"the "+(/existing/i.test(P.tankLabel||"")?"existing ":"")+"LP tank",put:function(p){equip(/^(Existing )?120\b/.test(P.tankLabel||"")?"lptank120":"lptank",p,/^(Existing )?120\b/.test(P.tankLabel||"")?10:24);},lbl:function(p){if(P.tankLabel)label(p,null,P.tankLabel,BLUE)}});
+ /* the poly run follows the yard the way it's really laid: tap each bend (around the house, the driveway…), then Done */
+ var route=[],routeObj=null;
+ if(P.polyLabel&&(P.tank||P.ngMeter))steps.push({k:"route",multi:true,ask:"each bend in the gas line from the "+(P.tank?"tank":"gas meter")+" to the generator — then Done (Done now = straight line)",put:function(p){route.push(p);var src=at.tank||at.ngMeter,g0=at.gen;if(!src||!g0)return;var pts=[src].concat(route).concat([g0]).map(function(q){return{x:q.x,y:q.y}});if(!routeObj){routeObj={id:nid(),pts:pts,color:BLUE,strokeW:U(1.4),opacity:1,lineStyle:"dashed",layerIdx:L};polylineObjs.push(routeObj)}else routeObj.pts=pts}});
  (P.notes||[]).forEach(function(nt,i){steps.push({k:"note"+i,ask:"the "+nt.text.replace(/ to be sealed$/i,"").toLowerCase()+" (to be sealed)",put:function(p){taken.push({x:p.x-U(4),y:p.y-U(4),w:U(8),h:U(8)})},lbl:function(p){label(p,null,nt.text,nt.color||GREEN)}})});
  function finish(){captureState(false);
   var g=at.gen||xy(P.gen,[.5,.5]),src=at.tank||at.ngMeter||null;
   steps.forEach(function(st){if(at[st.k]&&st.lbl)st.lbl(at[st.k])});
-  if(src&&P.polyLabel){polylineObjs.push({id:nid(),pts:[{x:src.x,y:src.y},{x:g.x,y:g.y}],color:BLUE,strokeW:U(1.4),opacity:1,lineStyle:"dashed",layerIdx:L});var mid={x:(src.x+g.x)/2,y:(src.y+g.y)/2};label(mid,null,P.polyLabel,BLUE)}
+  if(src&&P.polyLabel){var pts=[src].concat(route).concat([g]).map(function(q){return{x:q.x,y:q.y}});if(routeObj)routeObj.pts=pts;else{routeObj={id:nid(),pts:pts,color:BLUE,strokeW:U(1.4),opacity:1,lineStyle:"dashed",layerIdx:L};polylineObjs.push(routeObj)}
+   /* the label points at the middle of the longest leg */
+   var li=0,ll=-1;for(var q=0;q+1<pts.length;q++){var dl=Math.hypot(pts[q+1].x-pts[q].x,pts[q+1].y-pts[q].y);if(dl>ll){ll=dl;li=q}}var mid={x:(pts[li].x+pts[li+1].x)/2,y:(pts[li].y+pts[li+1].y)/2};taken.push({x:mid.x-U(3),y:mid.y-U(3),w:U(6),h:U(6)});label(mid,null,P.polyLabel,BLUE)}
   /* the two boxes are Notes from the Note Library (☰ Notes), the same ones the office places by hand:
      the generator note by cooling / kW, the tank note by gallons; *** is filled with the lot line when it was said */
   var lib=[];try{lib=(_noteLibLoad()||[]).map(_noteEntry)}catch(_nl){}
@@ -3804,14 +3809,14 @@ function _aogPlacePlan(P){var W=baseCv.width,H=baseCv.height,ppp=_swPxPerPt(),K=
   /* the address + "Always On Generators" title is the annotator's own top-left mark, drawn from the Address box */
   try{var ca=document.getElementById("cust-addr");if(ca&&P.title){ca.value=P.title;ca.dispatchEvent(new Event("input",{bubbles:true}))}var wmPt=ppp?28*K/ppp:28,wsz=document.getElementById("wm-size-sel");if(wsz){var best=null;[].forEach.call(wsz.options,function(o){var v=+o.value;if(v&&(best==null||Math.abs(v-wmPt)<Math.abs(best-wmPt)))best=v});if(best!=null)wmPt=best}[["wm-pos-sel","tl"],["wm-size-sel",String(wmPt)]].forEach(function(a){var el=document.getElementById(a[0]);if(el&&el.querySelector('option[value="'+a[1]+'"]')){el.value=a[1];el.dispatchEvent(new Event("change",{bubbles:true}))}});if(typeof updateWatermark==="function")updateWatermark()}catch(_f){}
   redraw();pushUndo();_annotDirty=true;scheduleSave();
-  toast("Draft site plan placed. Drag the boxes into a blank spot, fill any \"__\", then export.","ok",7e3)}
+  toast("Draft site plan placed. Fill any *** in the notes, drag anything that\u2019s off, then export.","ok",7e3)}
  var bar=document.createElement("div");bar.id="aog-plan-bar";bar.style.cssText="position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:9999;background:#0f172a;color:#fff;border:2px solid #F97316;border-radius:12px;padding:10px 14px;font:600 15px/1.35 system-ui,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.45);display:flex;gap:10px;align-items:center;max-width:94vw";
- bar.innerHTML='<span id="aog-plan-ask" style="flex:1"></span><button type="button" id="aog-plan-skip" style="background:#334155;color:#fff;border:0;border-radius:8px;padding:8px 12px;font:600 14px system-ui">Skip</button>';
+ bar.innerHTML='<span id="aog-plan-ask" style="flex:1"></span><button type="button" id="aog-plan-done" style="display:none;background:#F97316;color:#111;border:0;border-radius:8px;padding:8px 12px;font:700 14px system-ui">Done</button><button type="button" id="aog-plan-skip" style="background:#334155;color:#fff;border:0;border-radius:8px;padding:8px 12px;font:600 14px system-ui">Skip</button>';
  document.body.appendChild(bar);try{switchTool("pan")}catch(_t){}
  var n=0,lastTap=0;
- function ask(){if(n>=steps.length){window._aogPlanTap=null;bar.remove();finish();return}document.getElementById("aog-plan-ask").textContent="Tap "+steps[n].ask+"  ("+(n+1)+" of "+steps.length+")"}
- window._aogPlanTap=function(p){var st=steps[n];captureState(false);at[st.k]=p;st.put(p);redraw();pushUndo();n++;ask()};
- document.getElementById("aog-plan-skip").onclick=function(){n++;ask()};
+ function ask(){if(n>=steps.length){window._aogPlanTap=null;bar.remove();finish();return}var st=steps[n];document.getElementById("aog-plan-ask").textContent="Tap "+st.ask+"  ("+(n+1)+" of "+steps.length+")"+(st.multi&&route.length?" · "+route.length+" bend"+(route.length>1?"s":""):"");document.getElementById("aog-plan-done").style.display=st.multi?"":"none";document.getElementById("aog-plan-skip").style.display=st.multi?"none":""}
+ window._aogPlanTap=function(p){var st=steps[n];captureState(false);if(!st.multi)at[st.k]=p;st.put(p);redraw();pushUndo();if(!st.multi)n++;ask()};
+ document.getElementById("aog-plan-skip").onclick=function(){n++;ask()};document.getElementById("aog-plan-done").onclick=function(){n++;ask()};
  function onTap(cx,cy,e){if(!window._aogPlanTap)return;var now=Date.now();if(e.type==="touchend")lastTap=now;else if(now-lastTap<700)return;e.stopPropagation();if(e.cancelable)e.preventDefault();window._aogPlanTap(vpToCanvas(cx,cy))}
  if(!window._aogPlanTapWired){window._aogPlanTapWired=true;var _dn=null;
   viewport.addEventListener("pointerdown",function(e){_dn={x:e.clientX,y:e.clientY}},true);
