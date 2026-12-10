@@ -171,15 +171,18 @@ test.describe('rules (no browser)', () => {
     expect(idx.layouts.some(l => l.files.includes(file))).toBe(true);
   });
 
-  test('every gas iso GenPack can name is in Eric\'s 80-file list', () => {
+  test('every gas iso GenPack can name is in Eric\'s 88-file list', () => {
     const G = rules();
-    expect(G.isoList('AC').length).toBe(45);
-    expect(G.isoList('LC').length).toBe(35);
+    expect(G.isoList('AC').length).toBe(49);
+    expect(G.isoList('LC').length).toBe(39);
     const cases = [
       { fuel: 'ng', tieIn: '2 psi house line', genOnStand: 'yes' }, { fuel: 'ng', gasPolyFt: 40 }, { fuel: 'ng', gasRigidFt: 10, gasPolyFt: 30, gasOrder: 'rigid → poly' },
       { fuel: 'ng', tieIn: 'attic CSST', gasCsstFt: 30, gasPolyFt: 20 }, { fuel: 'lp', tankNew: 'new', tankGal: '120', tankCount: 3, tankPlace: 'AG', gasPolyFt: 20 },
       { fuel: 'lp', tankNew: 'new', tankGal: '1000', tankPlace: 'UG', dome: 'concrete' }, { fuel: 'lp', tankNew: 'existing', tankPlace: 'UG', tieIn: 'tee at existing riser' },
-      { fuel: 'lp', cooling: 'liquid', tankNew: 'new', tankGal: '500', tankPlace: 'AG', teeHouse: 'yes' }
+      { fuel: 'lp', cooling: 'liquid', tankNew: 'new', tankGal: '500', tankPlace: 'AG', teeHouse: 'yes' },
+      // 12/10/26: underground tank feeding attic CSST
+      { fuel: 'lp', tankNew: 'new', tankGal: '500', tankPlace: 'UG', dome: 'concrete', gasCsstFt: 40, gasPolyFt: 40 },
+      { fuel: 'lp', cooling: 'liquid', tankNew: 'new', tankGal: '500', tankPlace: 'UG', gasCsstFt: 40, gasPolyFt: 20, gasRigidFt: 10 }
     ];
     const names = cases.map(c => G.isoPick(c).name);
     expect(names).toEqual([
@@ -190,7 +193,9 @@ test.describe('rules (no browser)', () => {
       'AC LP-01C 3x120g Above-Ground Tanks - Underground Poly',
       'AC LP-13 1000g Underground Tank - Concrete Dome - Underground Poly',
       'AC LP-18 Existing LP System - Underground Tank - Tee at Existing Riser w Existing Appliances - New Above-Ground Rigid',
-      'LC LP-05 500g Above-Ground Tank - Tee House + Gen - Underground Poly'
+      'LC LP-05 500g Above-Ground Tank - Tee House + Gen - Underground Poly',
+      'AC CSST-02A LP Underground Tank - Concrete Dome - 2psi - Attic CSST - Underground Poly to Gen',
+      'LC CSST-02B LP Underground Tank - Standard Dome - 2psi - Attic CSST - Above-Ground Rigid to Gen'
     ]);
     const list = read('genpack/genpack-rules.js');
     expect(list).not.toMatch(/sk-ant-|x-api-key':\s*'/);
@@ -328,11 +333,11 @@ test('Hub: GenPack card is in the Estimate group and opens the tool', async ({ p
 });
 
 /* ---------------------------------------------------------- gas isos (isos/) */
-test('isos: the 80 packed isos, their fill-in spots and the sheet\'s iso list all name the same files', () => {
+test('isos: the 88 packed isos, their fill-in spots and the sheet\'s iso list all name the same files', () => {
   test.skip(test.info().project.name !== 'desktop', 'file check');
   const G = rules(), idx = JSON.parse(read('isos/index.json')), slots = JSON.parse(read('isos/slots.json'));
   const packed = idx.groups.flatMap(g => g.files).sort();
-  expect(packed.length).toBe(80);
+  expect(packed.length).toBe(88);
   expect(Object.keys(slots).sort()).toEqual(packed);
   const named = [...G.isoList('AC').map(n => 'AC ' + n), ...G.isoList('LC').map(n => 'LC ' + n)].sort();
   expect(named).toEqual(packed);

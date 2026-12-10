@@ -721,8 +721,17 @@
   }
 
   /* ---------------------------------------------------------- gas isometric (Gas isometrics tab) */
+  // Isos Eric added after the template sheet's Gas isometrics tab was converted (12/10/26). They're used
+  // until the tab lists them itself; a row with the same ID in the tab wins.
+  var EXTRA_ISOS = ['Concrete', 'Standard'].reduce(function (a, dome, i) {
+    var id = 'CSST-02' + 'AB'.charAt(i);
+    return a.concat(['Above-Ground Rigid to Gen', 'Underground Poly to Gen'].map(function (end) {
+      return { ID: id, Template: 'LP Underground Tank - ' + dome + ' Dome - 2psi - Attic CSST - ' + end, 'AC set (air-cooled)': 'Yes', 'LC set (liquid-cooled)': 'Yes' }; }));
+  }, []);
   function isoList(set) {
-    return need().isos.filter(function (r) { return (set === 'LC' ? r['LC set (liquid-cooled)'] : r['AC set (air-cooled)']) === 'Yes'; })
+    var rows = need().isos, have = {}; rows.forEach(function (r) { have[r.ID] = 1; });
+    return rows.concat(EXTRA_ISOS.filter(function (r) { return !have[r.ID]; }))
+      .filter(function (r) { return (set === 'LC' ? r['LC set (liquid-cooled)'] : r['AC set (air-cooled)']) === 'Yes'; })
       .map(function (r) { return r.ID + ' ' + r.Template; });
   }
   function isoPick(v) {
@@ -750,6 +759,10 @@
         else if (v.tieIn === 'tee at existing riser') code = ug ? 'LP-18' : 'LP-10';
         else code = ug ? 'LP-17' : 'LP-09';
       } else if (csst && !ug) code = 'CSST-02';
+      else if (csst && ug) {                  // underground tank feeding a 2 psi attic CSST system
+        if (!dome) notes.push('Dome type not heard — picked standard; say "concrete dome" or "standard dome".');
+        code = dome === 'concrete' ? 'CSST-02A' : 'CSST-02B';
+      }
       else if (!ug) {
         if (gal === 120) code = (rigid && !poly ? 'LP-02' : 'LP-01') + 'ABCD'.charAt(Math.min(4, Math.max(1, cnt)) - 1);
         else if (gal === 250) code = stand ? 'LP-04' : 'LP-03';
@@ -765,7 +778,8 @@
     }
     if (!code) return { code: null, name: null, set: set, notes: notes.concat('Not enough heard to pick a gas iso — fuel, tank and route are needed.') };
     var list = SHEET ? isoList(set) : ISOS[set];
-    var wantPoly = poly > 0 && /^CSST/.test(code);
+    // CSST-02A/B always have poly from the underground tank; "to Gen" is the run from the house to the generator.
+    var wantPoly = /^CSST-02[AB]$/.test(code) ? !rigid : poly > 0 && /^CSST/.test(code);
     var name = list.filter(function (x) { return x.indexOf(code + ' ') === 0; });
     if (name.length > 1) name = name.filter(function (x) { return wantPoly ? /Underground Poly to Gen/.test(x) : !/Underground Poly to Gen/.test(x); });
     if (!name.length) { notes.push('No ' + set + ' version of ' + code + ' (Gas isometrics tab) — used the AC drawing.'); list = SHEET ? isoList('AC') : ISOS.AC; name = list.filter(function (x) { return x.indexOf(code + ' ') === 0; }); set = 'AC'; }

@@ -1,11 +1,11 @@
-AOG gas iso pack (12/9/26 set)
+AOG gas iso pack (12/10/26 set: 88 isos)
 
-- 80 gas isometric PDFs (AC 45 air-cooled, LC 35 liquid-cooled) packed into 6 iso_<set>_<family>.json.gz files + index.json (32 MB total, from 140 MB of PDFs).
+- 88 gas isometric PDFs (AC 49 air-cooled, LC 39 liquid-cooled; 12/10/26 added CSST-02A/02B, LP underground tank + attic CSST) packed into 6 iso_<set>_<family>.json.gz files + index.json (32 MB total, from 140 MB of PDFs).
 - Parts the PDFs share (title block, logos, images) are stored once. Every PDF rebuilds byte-for-byte; each is checked against its original SHA-1.
 - Sent as two zips so each fits in an email: Part 1 = the AC packs, Part 2 = the LC packs, index.json, iso-pack.js and this README. Unzip both into the same folder.
 - iso-pack.js: put the packs and index.json in the hub as ./isos/ and load the script.
     const pdf = await AOGIsos.get('AC LP-15 500g Underground Tank - Standard Dome - Underground Poly');   // Uint8Array of the original PDF
-    const names = await AOGIsos.list();                                                                    // all 80 file names
+    const names = await AOGIsos.list();                                                                    // all 88 file names
 - The Gas isometrics tab of the template sheet says which iso fits which job. File names are "<AC|LC> <ID> <template name>".
 
 Hub notes (v3.5.0)
