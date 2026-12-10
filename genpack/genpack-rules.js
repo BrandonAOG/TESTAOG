@@ -821,7 +821,8 @@
         if (!condRx.test(t)) ok = false;
         else if (w.method === 'Gen-Pro') {
           t = t.replace(/,?\s*9-#18 (?:AWG )?CU/, '').replace(/,?\s*1-#\d+ (?:AWG )?CU(?: EGC)?/, '');
-          t = t.replace(condRx, 'Gen-Pro ' + w.genpro + ' cable (3 power incl. neutral, ' + wire(String(w.egc).replace(/\s*(CU|AL)$/, '')) + ' ' + (/AL/.test(w.egc) ? 'AL' : 'CU') + ' ground, 9-#18 CU controls)');
+          // Kept about as long as the printed "3-#… CU or … AL, 9-#18 CU, 1-#… AWG CU" so it sits in the callout at the drawing's own size.
+          t = t.replace(condRx, 'Gen-Pro ' + w.genpro + ' cable w/ neutral, ' + wire(String(w.egc).replace(/\s*(CU|AL)$/, '')) + ' ' + (/AL/.test(w.egc) ? 'AL' : 'CU') + ' ground, 9-#18 CU controls');
         } else {
           function bare(x) { return wire(String(x).replace(/\s*\(parallel\)/i, '').replace(/^2 sets x\s*/i, '')); }
           var cu = w.kohler ? (w.mat === 'CU' ? w.conductor + ' CU' : '') : bare(row['CU conductor']) + ' CU';

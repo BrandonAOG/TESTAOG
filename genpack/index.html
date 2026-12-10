@@ -945,19 +945,91 @@ var _isoSlots=null;
 function isoSlots(){ if(!_isoSlots) _isoSlots=fetch('../isos/slots.json').then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); }).catch(function(e){ _isoSlots=null; throw e; }); return _isoSlots; }
 // Write a fill plan onto a PDF: white out each spot and print the new text in the same place,
 // wrapped to the spot's width and shrunk (to 6 pt at the least) to fit the lines the original used.
+/* Write the job's text onto a riser / iso in the drawing's own format: same font and size, the
+   "G1 -" label in its own colour and the rest in the drawing's text colour, over a patch the colour
+   of what's behind it (not a white box). When the G1 callout sits in a bordered box (most risers),
+   the whole box is redrawn: a longer G1 wraps onto another line at full size and the box grows down
+   into the free room under it; only when there's no room does the text get smaller. */
 async function overlay(raw, plan){
   var P=PDFLib, doc=await P.PDFDocument.load(raw), page=doc.getPages()[0];
   var F={}; for (var k of ['Helvetica','HelveticaBold','TimesRoman','TimesRomanBold']) F[k]=await doc.embedFont(P.StandardFonts[k]);
+  var C=function(c,d){ c=c||d; return P.rgb(c[0],c[1],c[2]); };
   plan.edits.forEach(function(e){
-    var sl=e.slot, f=F[(sl.serif?'TimesRoman':'Helvetica')+(sl.bold?'Bold':'')], t=ascii(e.text), size=sl.size, maxW=sl.kind==='address'?Math.max(sl.w*3,300):sl.w, lines;
+    var sl=e.slot, fam=sl.serif?'TimesRoman':'Helvetica', t=ascii(e.text);
+    if(sl.box && sl.kind==='g1') return boxEdit(e, sl, sl.box, t, fam);
+    if(sl.para) return paraEdit(sl, sl.para, t+(sl.para.rest?' '+ascii(sl.para.rest):''), F[fam+(sl.bold?'Bold':'')]);
+    var f=F[fam+(sl.bold?'Bold':'')], size=sl.size, maxW=sl.kind==='address'?Math.max(sl.w*3,300):Math.max(sl.w, sl.maxW||0), lines;
     function wrap(sz){ var out=[], cur=''; t.split(' ').forEach(function(wd){ var tt=cur?cur+' '+wd:wd; if(cur && f.widthOfTextAtSize(tt,sz)>maxW){ out.push(cur); cur=wd; } else cur=tt; }); out.push(cur); return out; }
     var maxLines=Math.max(1, sl.lines||1);
     lines=wrap(size); while((lines.length>maxLines || lines.some(function(l){return f.widthOfTextAtSize(l,size)>maxW;})) && size>6){ size-=0.25; lines=wrap(size); }
     var lead=(sl.lead||sl.size*1.2)*(size/sl.size), top=sl.y+sl.h;   // sl.y = bottom of the original block
     var wd=Math.max(sl.w, Math.max.apply(null, lines.map(function(l){return f.widthOfTextAtSize(l,size);})));
-    page.drawRectangle({x:sl.x-0.6, y:sl.y-0.8, width:wd+1.2, height:sl.h+1.6, color:P.rgb(1,1,1)});
-    lines.forEach(function(l,i){ page.drawText(l,{x:sl.x, y:top-sl.size+0.22*sl.size-(i*lead)-(sl.size-size)*0.2, size:size, font:f, color:P.rgb(0,0,0)}); });
+    page.drawRectangle({x:sl.x-0.6, y:sl.y-0.8, width:wd+1.2, height:sl.h+1.6, color:C(sl.bg,[1,1,1])});
+    lines.forEach(function(l,i){
+      var y=sl.base!=null ? sl.base-(i*lead) : top-sl.size+0.22*sl.size-(i*lead)-(sl.size-size)*0.2, x=sl.x;
+      if(i===0 && sl.label && l.indexOf(ascii(sl.label).trim())===0){
+        var lab=ascii(sl.label); page.drawText(lab,{x:x, y:y, size:size, font:f, color:C(sl.labelColor,[0,0,0])});
+        x+=f.widthOfTextAtSize(lab,size); l=l.slice(lab.length).replace(/^\s+/,'');
+      }
+      page.drawText(l,{x:x, y:y, size:size, font:f, color:C(sl.color,[0,0,0])});
+    });
   });
+  // On most risers the callout's border is a PDF "Square" annotation, which always draws on top of the
+  // page — so it is taken off and redrawn (at the new size) instead of being painted over.
+  function dropBoxAnnot(B){
+    try{
+      var arr=page.node.Annots(); if(!arr) return;
+      for(var i=arr.size()-1;i>=0;i--){
+        var a=page.doc.context.lookup(arr.get(i)); if(!a || !a.get) continue;
+        var st=a.get(P.PDFName.of('Subtype')), r=a.get(P.PDFName.of('Rect')); if(!r||!st) continue;
+        if(String(st)!=='/Square') continue;
+        var n=r.asArray().map(function(x){ return x.asNumber(); }), x0=Math.min(n[0],n[2]), x1=Math.max(n[0],n[2]), y0=Math.min(n[1],n[3]), y1=Math.max(n[1],n[3]);
+        if(Math.abs(x0-B.x)<4 && Math.abs(x1-(B.x+B.w))<4 && Math.abs(y0-B.y)<4 && Math.abs(y1-(B.y+B.h))<4) arr.remove(i);
+      }
+    }catch(err){}
+  }
+  // A sentence that runs over several lines: re-flow the new wording through the same lines, same size if it fits.
+  function paraEdit(sl, Pa, t, f){
+    var n=Pa.bases.length, size=sl.size, lead=n>1?Pa.bases[0]-Pa.bases[1]:sl.size*1.2;
+    function wrap(sz){ var out=[], cur=''; t.split(' ').forEach(function(wd){ var tt=cur?cur+' '+wd:wd; if(cur && f.widthOfTextAtSize(tt,sz)>Pa.w){ out.push(cur); cur=wd; } else cur=tt; }); out.push(cur); return out; }
+    var lines=wrap(size); while(lines.length>n && size>6){ size-=0.25; lines=wrap(size); }
+    if(window.__ovStats) window.__ovStats.push({k:'nsr', size:size, size0:sl.size});
+    page.drawRectangle({x:Pa.x-0.6, y:Pa.y-0.8, width:Pa.w+1.2, height:Pa.h+1.6, color:C(sl.bg,[1,1,1])});
+    lines.forEach(function(l,i){ page.drawText(l,{x:Pa.x, y:Pa.bases[0]-i*(n>1?lead*size/sl.size:lead), size:size, font:f, color:C(sl.color,[0,0,0])}); });
+  }
+  function boxEdit(e, sl, B, t, fam){
+    var rows=B.rows, g=B.g1, r0=rows[g[0]], f=F[fam], fb=F[fam+'Bold'];
+    var lab=sl.label?ascii(sl.label):'', labX=r0.runs[0].x, size0=r0.size;
+    var lead0=g.length>1?rows[g[0]].base-rows[g[0]+1].base:(g[0]+1<rows.length?rows[g[0]].base-rows[g[0]+1].base:size0*1.22);
+    if(!(lead0>size0*0.9 && lead0<size0*2)) lead0=size0*1.22;
+    var pad=labX-B.x, maxW=(B.x+B.w)-pad-labX;            // same margin on the right as on the left
+    var body=t.indexOf(lab.trim())===0?t.slice(lab.trim().length).replace(/^\s+/,''):t;
+    function wrap(sz){ var lw=f.widthOfTextAtSize(lab,sz), out=[], cur='';
+      body.split(' ').forEach(function(wd){ var tt=cur?cur+' '+wd:wd, room=maxW-(out.length?0:lw); if(cur && f.widthOfTextAtSize(tt,sz)>room){ out.push(cur); cur=wd; } else cur=tt; });
+      out.push(cur); return out; }
+    var size=size0, lines=wrap(size), grow=function(){ return lines.length*lead0*(size/size0)-g.length*lead0; }, free=(B.room||0)+(B.above||0);
+    // full size if the box can grow into free room (under it first, then over it); otherwise smaller until it fits
+    while(grow()>0.5 && grow()>free && size>7.5){ size-=0.25; lines=wrap(size); }
+    while(grow()>0.5 && grow()>free && size>6){ size-=0.25; lines=wrap(size); }
+    dropBoxAnnot(B);
+    var lead=lead0*(size/size0), need=Math.max(0, grow()), down=Math.min(need, B.room||0), up=need-down;
+    if(window.__ovStats) window.__ovStats.push({k:'g1', size:size, size0:size0, lines:lines.length, n0:g.length, down:down, up:up});
+    // "up": the box top and everything down to G1 move up; "down": everything after G1 and the bottom move down
+    B={x:B.x, y:B.y-down, w:B.w, h:B.h+need, lw:B.lw, stroke:B.stroke, top0:B.y+B.h}; var delta=down;
+    rows=rows.map(function(r,i){ return i<=g[g.length-1] ? Object.assign({}, r, {base:r.base+up}) : r; }); r0=rows[g[0]];
+    page.drawRectangle({x:B.x-0.6, y:B.y-0.6, width:B.w+1.2, height:B.h+1.2, color:C(sl.bg,[1,1,1])});
+    page.drawRectangle({x:B.x+B.lw/2, y:B.y+B.lw/2, width:B.w-B.lw, height:B.h-B.lw, borderColor:C(B.stroke,[0.2,0.2,0.2]), borderWidth:B.lw});
+    // When G1 had to get smaller, the other lines in the box go to the same size so the box reads as one.
+    var k=size/size0;
+    function run(r, base){ var sz=r.size*k, x=r.runs.length?r.runs[0].x:0;
+      r.runs.forEach(function(u){ var ft=u.b?fb:f, tx=ascii(u.t); page.drawText(tx.replace(/\s+$/,''),{x:x, y:base, size:sz, font:ft, color:C(u.c,[0,0,0])}); x+=ft.widthOfTextAtSize(tx,sz); }); }
+    rows.forEach(function(r,i){ if(i<g[0]) run(r, r.base); else if(i>g[g.length-1]) run(r, r.base-delta); });
+    lines.forEach(function(l,i){
+      var y=r0.base-i*lead, x=labX;
+      if(i===0 && lab){ page.drawText(lab,{x:x, y:y, size:size, font:f, color:C(sl.labelColor,[0,0,0])}); x+=f.widthOfTextAtSize(lab,size); }
+      page.drawText(l,{x:x, y:y, size:size, font:f, color:C(sl.color,[0,0,0])});
+    });
+  }
   return await doc.save();
 }
 // The iso PDF with the job's numbers written over the template's placeholders.
