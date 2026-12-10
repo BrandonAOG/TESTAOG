@@ -230,6 +230,18 @@ test.describe('rules (no browser)', () => {
     expect(G.riserRank(JSON.parse(read('risers/index.json')).layouts, v)[0].layout).toMatch(/ATS inside - Attic/);
   });
 
+  test('existing tank with a new poly run gets a tank drawing (not "existing riser stub"), and an unsaid tank place is flagged', () => {
+    const G = rules();
+    const base = { fuel: 'lp', tankNew: 'existing', tankGal: '500', gasPolyFt: 50 };
+    const ag = G.isoPick(base);
+    expect(ag.name).not.toMatch(/Existing LP System/);
+    expect(ag.notes.join(' ')).toMatch(/above ground or underground not heard/);
+    expect(ag.notes.join(' ')).toMatch(/mark it EXISTING/);
+    expect(G.isoPick({ ...base, tankPlace: 'UG' }).name).toBe('AC LP-15 500g Underground Tank - Standard Dome - Underground Poly');
+    expect(G.isoPick({ ...base, tankPlace: 'UG', tieIn: 'existing riser stub' }).name).toMatch(/^AC LP-17 /);   // a riser stub still gets the existing-system drawing
+    expect(G.parseScript('The existing 500 gallon tank is buried in the front yard, the dome is by the driveway.').v.tankPlace).toBe('UG');
+  });
+
   test('riser layouts rank against what was heard; file names match the packs', () => {
     const G = rules(); const idx = JSON.parse(read('risers/index.json'));
     expect(idx.count).toBe(1326);

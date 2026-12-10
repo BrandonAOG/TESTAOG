@@ -384,7 +384,7 @@
     if ((r = m(/\b(existing|new)\s+(?:(\d)\s*(?:x\s*)?)?(120|250|500|1,?000)\s*(?:gallon|gal)\b/))) { fill('fuel', 'lp'); fill('tankNew', r[1]); fill('tankGal', r[3].replace(',', '')); if (r[2]) fill('tankCount', +r[2]); }
     else if (/\bexisting (?:propane |lp )?tank\b/.test(t)) { fill('tankNew', 'existing'); }
     if ((r = m(/\b(\d+)\s*(?:feet|foot|ft)\b[^.]*?\b(?:poly|polly|holly|pe)\s*(?:line|run|pipe)?\b/)) || (r = m(/\b(?:poly|polly|holly)\s*(?:line|run|pipe)\b[^.]*?\b(\d+)\s*(?:feet|foot|ft)\b/))) fill('gasPolyFt', +r[1]);
-    if (/\b(?:propane |lp |gas )?tank\b[^.]*\b(?:under ?ground|buried|dome)\b|\bunder ?ground (?:propane |lp )?tank\b/.test(t)) fill('tankPlace', 'UG'); else if (/\babove[- ]?ground (?:propane |lp )?tank\b/.test(t)) fill('tankPlace', 'AG');
+    if (/\b(?:propane |lp |gas )?tank\b[^.]*\b(?:under ?ground|buried|dome|lid|in the ground)\b|\b(?:under ?ground|buried|in[- ]ground) (?:propane |lp )?tank\b/.test(t)) fill('tankPlace', 'UG'); else if (/\babove[- ]?ground (?:propane |lp )?tank\b/.test(t)) fill('tankPlace', 'AG');
     if ((r = m(/\b(\d+(?:\.\d+)?)\s*(?:feet|foot|ft)\s+(?:away )?from (?:the |a )?door/))) fill('doorFt', +r[1]);
     if (/\b(?:no|don'?t see (?:a |any )?|doesn'?t have (?:a )?|there'?s no )pool\b/.test(t)) fill('hasPool', 'no');
     if (/\bpool\b/.test(t) && v.hasPool !== 'no') {
@@ -830,7 +830,12 @@
       }
     } else if (v.fuel === 'lp') {
       var gal = +v.tankGal || 0, ug = v.tankPlace === 'UG', dome = v.dome || '', cnt = +v.tankCount || 1;
-      if (v.tankNew === 'existing') {
+      if (!v.tankPlace) notes.push('Tank above ground or underground not heard — picked the above-ground drawing. Say "underground tank" / "above-ground tank" (or set it on the summary), or pick another iso.');
+      // The "Existing LP System" drawings connect at an existing riser. An existing tank with a NEW poly run from the tank
+      // to the generator (nothing said about a riser stub / tee) is drawn like a tank job — note that the tank is existing.
+      var existingRun = v.tankNew === 'existing' && !v.tieIn && poly > 0;
+      if (existingRun) notes.push('Existing tank with a new poly run to the generator — this drawing shows the tank; mark it EXISTING (no change) on the iso.');
+      if (v.tankNew === 'existing' && !existingRun) {
         if (v.tieIn === 'separate riser' && !ug) code = 'LP-10A';
         else if (v.tieIn === 'tee at existing riser') code = ug ? 'LP-18' : 'LP-10';
         else code = ug ? 'LP-17' : 'LP-09';
