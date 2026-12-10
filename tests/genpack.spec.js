@@ -915,6 +915,7 @@ test('homeowner welcome package: five reference sheets filled in with the job', 
   const r = await page.evaluate(async () => { const b = await welcomePackBytes(); const d = await PDFLib.PDFDocument.load(b); return { pages: d.getPageCount(), title: d.getTitle(), b: Array.from(b) }; });
   expect(r.pages).toBe(5);
   expect(r.title).toBe('Welcome package - Smith');
+  expect(await page.evaluate(() => String(welcomePackBytes).includes('911'))).toBe(false);   // no 911 on the customer sheets
   if (process.env.SP) require('fs').writeFileSync(process.env.SP + '/welcome.pdf', Buffer.from(r.b));
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('text=🏠 Homeowner welcome package')]);
   expect(dl.suggestedFilename()).toBe('Welcome package - Smith.pdf');
