@@ -78,6 +78,7 @@ var cacheProgress = { percent: 0, label: '', done: false };
 var CHANGELOG = [
   '📦 WALKTHROUGH AI (new, in Estimate) — 📍 finds the houses nearest you and you tap the one you\'re at (never a neighbor\'s by mistake); record the walk-through with the camera while you talk (it snaps a picture at each stop you name) — or with sound, and the phone writes out what you said for free (no key; the speech model downloads once), add the survey; confirm the one-screen summary, and it builds the install package from Eric\'s template sheet: load calc filled from the panel schedules and nameplates (with the managed and unmanaged load calc PDFs), switch and generator wire sizes, code checks for the job\'s city or county, riser, the layout\'s pick list, gas pipe sizes, and the riser and gas iso with the job\'s address and the sheet\'s sizes written on them. It pulls in today\'s Estimate on its own, reads the walk-through as soon as you stop recording, looks up the property (jurisdiction, zoning, flood, setbacks, generator rules) from the verified address, makes the managed load calc on its own (sheds the AC first, then the biggest loads, until it fits the generator), and one tap fills Site Visit, Pre-Checklist, Gas Install, Elect Install and Load Calc and prints the Estimate, Site Visit, Pre-Checklist and Gas Install PDFs into the package. Replaces the old hidden Walkthrough tool.',
   '🔥 GAS INSTALL — tank cable rows now read nylon-coated cable 1/4", 5/16", 9/32" and U-bolt clamps 1/4", 5/16" (GES 2027). Older drafts move to the new rows on their own.',
+  '🎙️ WALKTHROUGH AI — writing out the speech from a long video no longer freezes the page (no more "This page isn\'t responding — Wait"); Stop now stops right away.',
   '🗺️ DRAFT SITE PLAN (Walkthrough AI) — opens the survey in the Site Annotator and asks you to tap the generator, switch, meter and gas meter or tank; it drops the equipment pictures, labels, poly run, the generator and LPG tank callout boxes and the address title.',
   '📄 ESTIMATE — the PDF✎ from an Android phone came out in the phone layout and cut off after the Fuel Tank section with a blank page 2. It now prints the full sheet on one page like a computer does.',
   '🗺️ PROPERTY LOOKUP — the Juris badge names who has jurisdiction: "City of Naples", "Village of Estero", "Town of Fort Myers Beach", or the county (e.g. "Collier County") on unincorporated land instead of "Unincorporated".',
@@ -92,6 +93,7 @@ var PRECACHE_URLS = [
   './offline.html',
   './manifest.json',
   './logo.png',
+  './icons/icon-192.png',   // the browser-tab icon on every page
   // NOTE: the service worker's own script is deliberately NOT precached. The browser
   // keeps and runs the active sw.js offline on its own, so caching it adds nothing — and
   // the Cache API treats the SW script specially (revalidation/redirect handling), so it

@@ -7,6 +7,7 @@ Proprietary. Unauthorized copying or distribution is prohibited.
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<link rel="icon" type="image/png" href="../icons/icon-192.png">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>AOG Walkthrough AI</title>
 <script src="../battery-saver.js"></script>
@@ -1823,7 +1824,7 @@ function sitePlanBuild(v, L, S){
   var g = pt(S.gen) || [0.45,0.45], near = function(a, dx, dy){ return pt(a) || [g[0]+dx, g[1]+dy]; };
   var genLines = L.genLines.slice();
   var brand = String((v.genBrand||'')+' '+(v.genModel||'')).toLowerCase();
-  var P = { title: v.address||'', gen: g, genLabel: L.genLabel, genPic: /kohler/.test(brand) ? 'kohler' : /briggs/.test(brand) ? 'briggs' : /cummins/.test(brand) ? 'cummins' : 'generac', sw: near(S.sw, 0.05, 0.05), swLabel: L.swLabel,
+  var P = { title: v.address||'', genKw: +v.genKw||0, liquid: !!L.liquid, lotFt: +v.propLineFt||0, tankGal: L.tank ? String(+v.tankGal||500) : '', gen: g, genLabel: L.genLabel, genPic: /kohler/.test(brand) ? 'kohler' : /briggs/.test(brand) ? 'briggs' : /cummins/.test(brand) ? 'cummins' : 'generac', sw: near(S.sw, 0.05, 0.05), swLabel: L.swLabel,
     genBox: { at: pt(S.genBox) || [0.03,0.72], lines: genLines }, notes: [] };
   if (L.meterLabel){ P.meter = near(S.meter, 0.08, 0.04); P.meterLabel = L.meterLabel; }
   if (L.ngMeter) P.ngMeter = near(S.ngMeter, 0.07, 0.09);
@@ -1856,7 +1857,7 @@ async function openSitePlan(){
   }catch(e){ if(win) try{ win.close(); }catch(x){} setStatus('err','Couldn’t hand the survey to the Site Annotator ('+(e&&e.message||e)+').',out); return; }
   var url='../site-annotator/?walkthrough=plan';
   if(win){ try{ win.location.href=new URL(url, location.href).href; }catch(e){ location.href=url; } } else location.href=url;
-  var todo=[L.lotNeeded ? 'Lot-line distance wasn’t said — fill in the "__\'" in the generator box.' : '', L.liquid ? 'Liquid-cooled: fill in the generator size in the box.' : ''].filter(Boolean);
+  var todo=[L.lotNeeded ? 'Lot-line distance wasn’t said — fill in the *** in the generator note.' : ''].filter(Boolean);
   setStatus('ok','Opened in the Site Annotator — tap where each item goes, then export.'+(todo.length?' '+todo.join(' '):''),out);
 }
 

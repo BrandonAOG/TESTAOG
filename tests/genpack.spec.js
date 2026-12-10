@@ -1027,3 +1027,42 @@ test('draft site plan opens in the Site Annotator on the survey with the markups
   const left = await plan.evaluate(() => new Promise(res => { const rq = indexedDB.open('aog_siteplan_handoff', 1); rq.onsuccess = e => { const g = e.target.result.transaction('h').objectStore('h').get('plan'); g.onsuccess = () => res(!!g.result); }; }));
   expect(left).toBe(false);
 });
+
+test('speech runs in a background worker: the page keeps responding while Whisper works, and Stop ends it at once', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  // a stand-in for transformers.js (the real one downloads from Hugging Face): each piece takes 1.5 s of solid work
+  await page.route('**/fake-transformers.js', r => r.fulfill({ contentType: 'text/javascript', body:
+    'export const env={};export async function pipeline(task,id,o){o.progress_callback({file:"m.onnx",loaded:5,total:10});' +
+    'return async function(a){const t=Date.now();while(Date.now()-t<1500){}return {text:"piece of "+a.length};};}' }));
+  expect(await open(page, '/genpack/')).toEqual([]);
+  const r = await page.evaluate(async () => {
+    AOGSpeech.LIB = location.origin + '/fake-transformers.js';
+    // 40 s of a tone with a pause in the middle → two pieces
+    const sr = 16000, n = sr * 40, ac = new OfflineAudioContext(1, n, sr), o = ac.createOscillator(), g = ac.createGain();
+    o.connect(g); g.connect(ac.destination); g.gain.setValueAtTime(0.3, 0); g.gain.setValueAtTime(0, 18); g.gain.setValueAtTime(0.3, 20); o.start();
+    const buf = await ac.startRendering(), d = buf.getChannelData(0);
+    // as a WAV file
+    const wav = new DataView(new ArrayBuffer(44 + n * 2)), w = (o2, s) => { for (let i = 0; i < s.length; i++) wav.setUint8(o2 + i, s.charCodeAt(i)); };
+    w(0, 'RIFF'); wav.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); wav.setUint32(16, 16, true); wav.setUint16(20, 1, true); wav.setUint16(22, 1, true);
+    wav.setUint32(24, sr, true); wav.setUint32(28, sr * 2, true); wav.setUint16(32, 2, true); wav.setUint16(34, 16, true); w(36, 'data'); wav.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) wav.setInt16(44 + i * 2, Math.max(-1, Math.min(1, d[i])) * 32767, true);
+    const blob = new Blob([wav.buffer], { type: 'audio/wav' });
+    let ticks = 0, maxGap = 0, last = performance.now();
+    const iv = setInterval(() => { const t = performance.now(); maxGap = Math.max(maxGap, t - last); last = t; ticks++; }, 50);
+    const phases = [];
+    const out = await AOGSpeech.transcribe(blob, { pref: 'base', onProgress: p => phases.push(p.phase) });
+    clearInterval(iv);
+    // Stop in the middle of a piece ends it right away
+    const ctl = new AbortController(), t0 = performance.now();
+    const p2 = AOGSpeech.transcribe(blob, { pref: 'base', signal: ctl.signal });
+    setTimeout(() => ctl.abort(), 2200);
+    const out2 = await p2;
+    return { text: out.text, n: out.segments.length, ticks, maxGap, phases: [...new Set(phases)], stopped: out2.stopped, stopMs: performance.now() - t0 };
+  });
+  expect(r.n).toBe(2);
+  expect(r.text).toContain('piece of');
+  expect(r.phases).toEqual(expect.arrayContaining(['audio', 'download', 'transcribe']));
+  expect(r.maxGap).toBeLessThan(500);          // the page never froze (each piece blocked 1.5 s — in the worker)
+  expect(r.stopped).toBe(true);
+  expect(r.stopMs).toBeLessThan(3200);         // stopped mid-piece, not after it
+});

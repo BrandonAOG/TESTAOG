@@ -10,6 +10,10 @@
    Both run on the processor (WebAssembly, 8-bit). The graphics-chip (WebGPU) path was tried and left
    out: its builds are 2–3× the download, and the 8-bit model stalled on it.
 
+   The model runs in a background worker, so the page keeps responding while it listens (on the page itself a
+   long video froze the tab and Chrome put up "This page isn't responding — Wait / Exit page"). Stop ends it
+   at once. Browsers without module workers fall back to running it on the page.
+
    AOGSpeech.transcribe(blobOrFile, { pref:'auto'|'base'|'tiny', onProgress, signal })
      → { text, segments:[{text,start,end}], model, seconds }   or { silent:true }
    ============================================================ */
@@ -79,15 +83,64 @@
     return out;
   }
 
+  /* ---- the background worker: loads Whisper and writes out one piece at a time ---- */
+  var WORKER_SRC = [
+    "var T=null,pipes={};",
+    "self.onmessage=async function(e){var m=e.data;try{",
+    " if(!T){T=await import(m.lib);T.env.allowLocalModels=false;T.env.useBrowserCache=true;}",
+    " if(!pipes[m.which])pipes[m.which]=await T.pipeline('automatic-speech-recognition',m.model,{revision:m.rev,device:'wasm',dtype:'q8',",
+    "  progress_callback:function(p){if(p&&p.file&&p.total)self.postMessage({rid:m.rid,type:'progress',file:p.file,loaded:p.loaded||0,total:p.total});}});",
+    " if(m.cmd==='load'){self.postMessage({rid:m.rid,type:'done'});return;}",
+    " var r=await pipes[m.which](m.audio);self.postMessage({rid:m.rid,type:'done',text:String(r&&r.text||'')});",
+    "}catch(err){self.postMessage({rid:m.rid,type:'error',message:String(err&&err.message||err)});}};"
+  ].join('\n');
+  var W = null, rid = 0, waiting = {}, noWorker = false;
+  function worker() {
+    if (W || noWorker) return W;
+    try { W = new Worker(URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' })), { type: 'module' }); }
+    catch (e) { noWorker = true; return null; }
+    W.onmessage = function (e) { var m = e.data, w = waiting[m.rid]; if (!w) return;
+      if (m.type === 'progress') { if (w.progress) w.progress(m); return; }
+      delete waiting[m.rid]; if (m.type === 'error') w.reject(new Error(m.message)); else w.resolve(m); };
+    W.onerror = function (e) { var err = new Error(e && e.message || 'speech worker failed'); Object.keys(waiting).forEach(function (k) { waiting[k].reject(err); delete waiting[k]; }); try { W.terminate(); } catch (x) {} W = null; };
+    return W;
+  }
+  function stopWorker() { if (W) { try { W.terminate(); } catch (e) {} W = null; } Object.keys(waiting).forEach(function (k) { waiting[k].reject(new Error('stopped')); delete waiting[k]; }); }
+  function ask(msg, progress, transfer) {
+    return new Promise(function (resolve, reject) { var w = worker(); if (!w) { reject(new Error('no worker')); return; }
+      msg.rid = ++rid; msg.lib = (global.AOGSpeech && global.AOGSpeech.LIB) || LIB; waiting[msg.rid] = { resolve: resolve, reject: reject, progress: progress }; w.postMessage(msg, transfer || []); });
+  }
+  // the same interface as the on-page pipeline: load once, then asr(piece) → {text}
+  async function loadInWorker(which, onProgress) {
+    var m = MODELS[which], bytes = {};
+    await ask({ cmd: 'load', which: which, model: m.id, rev: m.rev }, function (p) {
+      bytes[p.file] = [p.loaded, p.total];
+      if (onProgress) { var l = 0, tot = 0; Object.keys(bytes).forEach(function (k) { l += bytes[k][0]; tot += bytes[k][1]; });
+        onProgress({ phase: 'download', model: m.name, loaded: l, total: Math.max(tot, m.mb * 1e6) }); } });
+    return function (piece) { var a = Float32Array.from(piece); return ask({ cmd: 'asr', which: which, model: m.id, rev: m.rev, audio: a }, null, [a.buffer]); };
+  }
+
   async function run(which, a, opts) {
-    var asr = await load(which, opts.onProgress), segs = [], B = blocks(a), total = a.length / SR;
+    var asr = null;
+    if (!noWorker && typeof Worker !== 'undefined') {
+      try { asr = await loadInWorker(which, opts.onProgress); }
+      catch (e) { if (opts.signal && opts.signal.aborted) throw e; if (!noWorker && W) throw e; noWorker = true; stopWorker(); }   // no module workers here → on the page
+    }
+    if (!asr) asr = await load(which, opts.onProgress);
+    var segs = [], B = blocks(a), total = a.length / SR;
+    var onAbort = function () { stopWorker(); };
+    if (opts.signal) opts.signal.addEventListener('abort', onAbort);
+    try {
     for (var b = 0; b < B.length; b++) {
       if (opts.signal && opts.signal.aborted) break;
       if (opts.onProgress) opts.onProgress({ phase: 'transcribe', model: MODELS[which].name, done: B[b][0] / SR, total: total });
-      var r = await asr(a.slice(B[b][0], B[b][1]));
+      var r;
+      try { r = await asr(a.slice(B[b][0], B[b][1])); }
+      catch (e) { if (opts.signal && opts.signal.aborted) break; throw e; }
       var t = String(r && r.text || '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();   // "[BLANK_AUDIO]", "(wind)"
       if (t) segs.push({ text: t, start: B[b][0] / SR, end: B[b][1] / SR });
     }
+    } finally { if (opts.signal) opts.signal.removeEventListener('abort', onAbort); }
     return { text: segs.map(function (s) { return s.text; }).join(' ').replace(/\s+/g, ' ').trim(), segments: segs, model: MODELS[which].name, seconds: total, stopped: !!(opts.signal && opts.signal.aborted) };
   }
 
@@ -106,5 +159,5 @@
     }
   }
 
-  global.AOGSpeech = { transcribe: transcribe, pick: pick, MODELS: MODELS, LIB: LIB };
+  global.AOGSpeech = { transcribe: transcribe, pick: pick, MODELS: MODELS, LIB: LIB, _blocks: blocks };
 })(window);
