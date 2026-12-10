@@ -2,7 +2,7 @@
 // and the hand-off that fills the hub forms. Fixtures come from Eric's kit (12/9/26).
 const { test, expect } = require('@playwright/test');
 const fs = require('fs'), path = require('path'), vm = require('vm');
-const { ROOT, open } = require('./helpers');
+const { ROOT, open, useLocalLibs } = require('./helpers');
 const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 
 function rules() {
@@ -964,4 +964,55 @@ test('Package PDF still builds when the riser or iso can\'t be attached (says so
   const [dl] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => downloadPackage())]);
   expect(dl.suggestedFilename()).toMatch(/^Walkthrough AI - /);
   await expect(page.locator('#pkgStatus')).toContainText('Package PDF saved');
+});
+
+test('draft site plan: the labels and boxes follow the job (house format)', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  const r = await page.evaluate(() => {
+    const ng = sitePlanLabels({ genKw: 22, meterType: 'meter main', swLoc: 'at the meter', fuel: 'ng', gasPolyFt: 55, propLineFt: 5.5 }, '');
+    const lp = sitePlanLabels({ genKw: 26, meterType: 'meter main', swLoc: 'inside', fuel: 'lp', tankNew: 'new', tankGal: '500', tankPlace: 'UG', gasPolyFt: 20 }, 'and the bathroom window will need to be sealed');
+    const P = sitePlanBuild({ address: '1 Test Ln' }, lp, { gen: [0.3, 0.5], lotLineFt: 50 });
+    return { ng, lp, P };
+  });
+  expect(r.ng.genLabel).toBe('22KW'); expect(r.ng.swLabel).toBe('Metermain/ATS'); expect(r.ng.meterLabel).toBeNull();
+  expect(r.ng.ngMeter).toBe(true); expect(r.ng.polyLabel).toBe("55' Poly"); expect(r.ng.tankLines).toBeNull();
+  expect(r.ng.genLines).toContain("-Generator will be 5.5' from the lot line");
+  expect(r.ng.genLines).toContain('-Generator will be 48" x 26"');
+  expect(r.lp.swLabel).toBe('Panel/ATS'); expect(r.lp.meterLabel).toBe('Metermain');
+  expect(r.lp.tankLabel).toBe('500 Gallon'); expect(r.lp.tankLines[0]).toBe('Proposed location of 500-gallon LPG tank');
+  expect(r.lp.tankLines).toContain('-Tank will have a magnesium anti-corrosion anode');
+  expect(r.lp.seal).toBe('Bathrm window to be sealed');
+  expect(r.P.genBox.lines).toContain("-Generator will be 50' from the lot line");   // the AI's rough read fills an unsaid lot line
+  expect(r.P.tankBox.lines.length).toBe(8);
+});
+
+test('draft site plan opens in the Site Annotator on the survey with the markups placed', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  test.setTimeout(90000);
+  await useLocalLibs(page.context());
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  await confirmJob(page);
+  // a plain one-page survey, and the AI's rough spots
+  await page.evaluate(async () => {
+    const d = await PDFLib.PDFDocument.create(); const pg = d.addPage([792, 612]);
+    pg.drawRectangle({ x: 150, y: 120, width: 470, height: 350, borderWidth: 1.2 }); pg.drawRectangle({ x: 260, y: 200, width: 230, height: 180, borderWidth: 2 });
+    const b = await d.save(); let s = ''; b.forEach(c => s += String.fromCharCode(c));
+    survey = { kind: 'pdf', name: 'survey.pdf', b64: btoa(s) };
+    localStorage.setItem('aog_anthropic_key', 'sk-ant-test');
+  });
+  let asked = '';
+  await page.route(/api\.anthropic\.com\/v1\/messages/, r => { asked = r.request().postData(); return r.fulfill({ status: 200, contentType: 'application/json',
+    body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ gen: [0.3, 0.42], sw: [0.36, 0.6], meter: null, ngMeter: null, tank: null, window: null, genBox: [0.03, 0.75], tankBox: null, lotLineFt: 6 }) }] }) }); });
+  const [plan] = await Promise.all([page.context().waitForEvent('page'), page.click('text=🗺️ Draft site plan')]);
+  await expect(page.locator('#sitePlanOut')).toContainText('Opened in the Site Annotator');
+  expect(asked).toContain('ROUGH guess');
+  await plan.waitForURL(/site-annotator\/\?walkthrough=plan/);
+  await expect(plan.locator('#toast')).toContainText('Draft site plan from Walkthrough AI', { timeout: 30000 });
+  await expect(plan.locator('#cust-addr')).toHaveValue(/1234 Example Lane/);
+  if (process.env.SP) await plan.screenshot({ path: process.env.SP + '/siteplan.png' });
+  // the hand-off is used once
+  const left = await plan.evaluate(() => new Promise(res => { const rq = indexedDB.open('aog_siteplan_handoff', 1); rq.onsuccess = e => { const g = e.target.result.transaction('h').objectStore('h').get('plan'); g.onsuccess = () => res(!!g.result); }; }));
+  expect(left).toBe(false);
 });

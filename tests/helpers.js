@@ -22,6 +22,8 @@ async function useLocalLibs(page) {
     [/leaflet(\.min)?\.css/, 'leaflet/dist/leaflet.css'],
     [/pdf-lib(\.min)?\.js/, 'pdf-lib/dist/pdf-lib.min.js'],
     [/fontkit(\.umd)?(\.min)?\.js/, '@pdf-lib/fontkit/dist/fontkit.umd.min.js'],
+    [/pdf\.min\.js/, 'pdfjs-dist/build/pdf.min.js'],
+    [/pdf\.worker(\.min)?\.js/, 'pdfjs-dist/build/pdf.worker.min.js'],
   ];
   // Registered first: Playwright tries the most recently added route first,
   // so the local copies below win and everything else from a CDN is blocked.
