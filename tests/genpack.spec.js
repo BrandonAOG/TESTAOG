@@ -840,3 +840,35 @@ test('gas iso: the automatic pick can be changed by hand from the package', asyn
   await page.click('text=Go back to the automatic pick');
   expect(await page.evaluate(() => pkg.iso.name)).toBe(auto);
 });
+
+test('pick sheet: a printable PDF and an Excel of the pick list, and it goes in the package', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  await confirmJob(page);
+  const info = await page.evaluate(async () => { const b = await pickSheetBytes(); const d = await PDFLib.PDFDocument.load(b);
+    return { pages: d.getPageCount(), title: d.getTitle(), rows: pickRows().rows.filter(r => !r.head).length, n: pkg.picks.electrical.length + pkg.picks.gas.length, bytes: Array.from(b) }; });
+  expect(info.pages).toBeGreaterThanOrEqual(1);
+  expect(info.title).toMatch(/^Pick Sheet - /);
+  expect(info.rows).toBe(info.n);                              // every pick-list line is on the sheet
+  if (process.env.SP) require('fs').writeFileSync(process.env.SP + '/picksheet.pdf', Buffer.from(info.bytes));
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('text=📊 Pick sheet Excel')]);
+  expect(dl.suggestedFilename()).toMatch(/^Pick Sheet - .*\.xlsx$/);
+});
+
+test('package PDF: the summary is laid out (job, property, generator, details, code checks, flags), not a wall of text', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  await confirmJob(page);
+  await page.waitForTimeout(1500);
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => downloadPackage())]);
+  const buf = require('fs').readFileSync(await dl.path());
+  if (process.env.SP) require('fs').writeFileSync(process.env.SP + '/package.pdf', buf);
+  const first = await page.evaluate(async b => { const d = await PDFLib.PDFDocument.load(new Uint8Array(b)); return d.getPageCount(); }, [...buf]);
+  expect(first).toBeGreaterThan(2);
+  // the summary comes out as its own laid-out pages ahead of the pick sheet and the rest
+  const sum = await page.evaluate(async () => { const d = await PDFLib.PDFDocument.create(); await summaryPages(d, await d.embedFont(PDFLib.StandardFonts.Helvetica), await d.embedFont(PDFLib.StandardFonts.HelveticaBold)); return d.getPageCount(); });
+  expect(sum).toBeGreaterThanOrEqual(1);
+  expect(first).toBeGreaterThan(sum);
+});

@@ -279,7 +279,9 @@ details.settings summary::before{content:'⚙ ';color:var(--accent)}
       <div id="riserOut" class="hint"></div>
       <div class="btnrow"><button class="btn secondary small" onclick="viewRiser()">📄 Open riser (filled in)</button></div>
     </div>
-    <div class="sec"><h3>Pick list</h3><div id="pickOut"></div></div>
+    <div class="sec"><h3>Pick list</h3>
+      <div class="btnrow" style="margin:0 0 8px"><button class="btn secondary small" onclick="savePickSheet()">⎙ Pick sheet PDF</button><button class="btn secondary small" onclick="savePickExcel()">📊 Pick sheet Excel</button></div>
+      <div id="pickOut"></div></div>
     <div class="sec"><h3>Gas</h3><div id="gasOut"></div></div>
     <div class="sec"><h3>Fill the hub forms</h3>
       <div class="hint" style="margin-top:0">Each one opens the form filled in. It replaces that form's current draft on this device — crew checks stay blank.</div>
@@ -1219,6 +1221,68 @@ function renderPicks(){
     (pl.info.length?'<div class="hint"><b>Not on the pick list:</b> '+esc(pl.info.join(' · '))+'</div>':'');
 }
 
+/* ---------- pick sheet: the pick list as a page the shop can pull from (checkbox, qty, size, part, notes) ---------- */
+function pickRows(){
+  var pl=pkg.picks||G.pickList(job.v,{layout:job.layout}), out=[];
+  function add(list, title){ var order=[]; list.forEach(function(l){ if(order.indexOf(l.section)<0) order.push(l.section); });
+    list.slice().sort(function(a,b){ return order.indexOf(a.section)-order.indexOf(b.section); }).forEach(function(l,i,arr){
+      if(!i || arr[i-1].section!==l.section) out.push({head:(title?title+' — ':'')+l.section});
+      out.push({qty:String(l.qty==null?'':l.qty)+(l.unit?' '+l.unit:''), size:l.size||'', part:l.part||'', note:[l.note, l.flag?'CHECK':''].filter(Boolean).join(' · '), flag:!!l.flag}); }); }
+  add(pl.electrical, 'Electrical'); if(pl.gas.length) add(pl.gas, 'Gas');
+  return { rows:out, template:pl.template||'', info:pl.info||[] };
+}
+function pickTitle(){ return 'Pick Sheet - '+(job.v.customer||'job')+(job.v.address?' - '+job.v.address:''); }
+async function pickSheetBytes(){
+  if(!window.PDFLib) throw new Error('PDF library not loaded');
+  var P=PDFLib, doc=await P.PDFDocument.create(), f=await doc.embedFont(P.StandardFonts.Helvetica), fb=await doc.embedFont(P.StandardFonts.HelveticaBold);
+  var W=612, H=792, M=36, y=0, page=null, ps=pickRows(), v=job.v, orange=P.rgb(0.96,0.41,0), grey=P.rgb(0.45,0.45,0.45), line=P.rgb(0.8,0.8,0.8);
+  var COL=[{k:'box',x:M,w:18},{k:'qty',x:M+20,w:62},{k:'size',x:M+84,w:84},{k:'part',x:M+170,w:200},{k:'note',x:M+372,w:W-M-(M+372)}];
+  function fit(t, font, sz, w){ t=ascii(t); var out=[], cur=''; t.split(' ').forEach(function(wd){ var tt=cur?cur+' '+wd:wd; if(cur && font.widthOfTextAtSize(tt,sz)>w){ out.push(cur); cur=wd; } else cur=tt; }); out.push(cur);
+    return out.map(function(l){ while(l && font.widthOfTextAtSize(l,sz)>w) l=l.slice(0,-1); return l; }); }
+  function header(first){
+    page=doc.addPage([W,H]); y=H-M;
+    page.drawText('ALWAYS ON GENERATORS', {x:M, y:y-2, size:9, font:fb, color:orange});
+    page.drawText('PICK SHEET', {x:W-M-fb.widthOfTextAtSize('PICK SHEET',14), y:y-6, size:14, font:fb});
+    y-=22;
+    if(first){
+      var info=[['Customer', v.customer], ['Address', v.address], ['Generator', [v.genBrand, v.genKw?v.genKw+' kW':'', v.fuel==='lp'?'LP':v.fuel==='ng'?'NG':''].filter(Boolean).join(' ')],
+        ['Switch', pkg.sw&&pkg.sw.text], ['Riser', job.layout?G.riserFile(job.layout, job.kwDrawing, job.grounding):''], ['Template', ps.template], ['Date', new Date().toLocaleDateString()]];
+      info.forEach(function(r){ if(!r[1]) return; page.drawText(ascii(r[0]+':'),{x:M,y:y,size:9,font:fb}); fit(r[1],f,9,W-2*M-70).slice(0,2).forEach(function(l,i){ page.drawText(l,{x:M+70,y:y-i*11,size:9,font:f}); if(i) y-=11; }); y-=13; });
+      y-=4;
+    }
+    page.drawRectangle({x:M, y:y-4, width:W-2*M, height:15, color:P.rgb(0.12,0.14,0.2)});
+    [['',COL[0]],['QTY',COL[1]],['SIZE',COL[2]],['PART',COL[3]],['NOTES',COL[4]]].forEach(function(h){ page.drawText(h[0],{x:h[1].x+2,y:y,size:8,font:fb,color:P.rgb(1,1,1)}); });
+    y-=18;
+  }
+  header(true);
+  ps.rows.forEach(function(r){
+    if(r.head){ if(y<M+60) header(false); y-=4; page.drawText(ascii(r.head).toUpperCase(),{x:M,y:y,size:8.5,font:fb,color:orange}); y-=4; page.drawLine({start:{x:M,y:y},end:{x:W-M,y:y},thickness:0.6,color:orange}); y-=11; return; }
+    var parts=fit(r.part,f,9,COL[3].w-4), notes=fit(r.note,f,7.5,COL[4].w-4), sizes=fit(r.size,f,9,COL[2].w-4), n=Math.max(parts.length, sizes.length, Math.ceil(notes.length*0.85), 1), h=n*11+3;
+    if(y-h<M+40) header(false);
+    page.drawRectangle({x:COL[0].x+2,y:y-1,width:9,height:9,borderColor:P.rgb(0.2,0.2,0.2),borderWidth:0.8});
+    page.drawText(ascii(r.qty),{x:COL[1].x+2,y:y,size:9,font:fb});
+    sizes.forEach(function(l,i){ page.drawText(l,{x:COL[2].x+2,y:y-i*11,size:9,font:f}); });
+    parts.forEach(function(l,i){ page.drawText(l,{x:COL[3].x+2,y:y-i*11,size:9,font:f}); });
+    notes.forEach(function(l,i){ page.drawText(l,{x:COL[4].x+2,y:y-i*9,size:7.5,font:f,color:r.flag?P.rgb(0.75,0.1,0.1):grey}); });
+    y-=h; page.drawLine({start:{x:M,y:y+7},end:{x:W-M,y:y+7},thickness:0.4,color:line});
+  });
+  if(ps.info.length){ if(y<M+60) header(false); y-=6; fit('Not on the pick list: '+ps.info.join(' · '),f,8,W-2*M).forEach(function(l){ page.drawText(l,{x:M,y:y,size:8,font:f,color:grey}); y-=10; }); }
+  if(y<M+50) header(false);
+  y-=16; [['Pulled by',M],['Date',M+200],['Checked by',M+330]].forEach(function(s){ page.drawText(s[0]+':',{x:s[1],y:y,size:9,font:fb}); page.drawLine({start:{x:s[1]+fb.widthOfTextAtSize(s[0]+':',9)+4,y:y-2},end:{x:s[1]+(s[0]==='Date'?120:180),y:y-2},thickness:0.6,color:P.rgb(0,0,0)}); });
+  doc.getPages().forEach(function(pg,i,all){ pg.drawText('Walkthrough AI · '+ascii(job.v.customer||'')+' · page '+(i+1)+' of '+all.length,{x:M,y:18,size:7,font:f,color:grey}); });
+  doc.setTitle(ascii(pickTitle()));
+  return await doc.save();
+}
+async function savePickSheet(){ try{ saveBytes(await pickSheetBytes(), ascii(pickTitle()).replace(/[\\/:*?"<>|]/g,'')+'.pdf'); }catch(e){ setStatus('err','Couldn’t make the pick sheet: '+e.message,$('pkgStatus')); } }
+function savePickExcel(){
+  if(!window.XLSX){ var sc=document.createElement('script'); sc.src='../xlsx.full.min.js'; sc.onload=savePickExcel; sc.onerror=function(){ setStatus('err','The Excel library didn’t load — try the PDF.',$('pkgStatus')); }; document.head.appendChild(sc); return; }
+  var ps=pickRows(), v=job.v, aoa=[['Pick Sheet'],['Customer',v.customer||''],['Address',v.address||''],['Generator',[v.genBrand, v.genKw?v.genKw+' kW':''].filter(Boolean).join(' ')],['Template',ps.template],[],['Pulled','Qty','Size','Part','Notes']];
+  ps.rows.forEach(function(r){ aoa.push(r.head?['',r.head]:['',r.qty,r.size,r.part,r.note]); });
+  var ws=XLSX.utils.aoa_to_sheet(aoa); ws['!cols']=[{wch:7},{wch:14},{wch:16},{wch:44},{wch:50}];
+  var wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Pick sheet');
+  XLSX.writeFile(wb, ascii(pickTitle()).replace(/[\\/:*?"<>|]/g,'')+'.xlsx');
+}
+
 /* Load calc: run the hub's own calculator in a hidden frame (it never saves from here). */
 function runLoadCalc(){
   var fr=$('lcFrame'); pkg.lc=null;
@@ -1483,24 +1547,84 @@ function summaryText(){
   return L.join('\n');
 }
 function copySummary(){ var t=ascii(summaryText()); if(navigator.clipboard) navigator.clipboard.writeText(t).then(function(){ setStatus('info','Summary copied.',$('pkgStatus')); setTimeout(function(){setStatus(null,null,$('pkgStatus'));},1600); }); }
+/* The job summary as laid-out pages (the package's first pages): job and property, generator / switch / wire /
+   load calc, what was heard grouped like the summary screen, notes, code checks as a table, riser and gas, flags. */
+async function summaryPages(doc, f, fb){
+  var P=PDFLib, W=612, H=792, M=36, y=0, page=null, v=job.v;
+  var C={ orange:P.rgb(0.96,0.41,0), ink:P.rgb(0.1,0.1,0.12), grey:P.rgb(0.42,0.42,0.45), line:P.rgb(0.82,0.82,0.84), red:P.rgb(0.75,0.1,0.1), green:P.rgb(0.1,0.55,0.25), amber:P.rgb(0.8,0.5,0), blue:P.rgb(0.15,0.4,0.85) };
+  function wrap(t, font, sz, w){ t=ascii(t); var out=[], cur=''; t.split(' ').forEach(function(wd){ var tt=cur?cur+' '+wd:wd; if(cur && font.widthOfTextAtSize(tt,sz)>w){ out.push(cur); cur=wd; } else cur=tt; }); out.push(cur); return out; }
+  function newPage(){ page=doc.addPage([W,H]); y=H-M;
+    page.drawText('ALWAYS ON GENERATORS', {x:M, y:y-2, size:9, font:fb, color:C.orange});
+    var t='JOB PACKAGE'; page.drawText(t, {x:W-M-fb.widthOfTextAtSize(t,14), y:y-6, size:14, font:fb, color:C.ink}); y-=24; }
+  function need(h){ if(y-h<M+20) newPage(); }
+  function section(t){ need(40); y-=6; page.drawText(ascii(t).toUpperCase(),{x:M,y:y,size:9.5,font:fb,color:C.orange}); y-=4; page.drawLine({start:{x:M,y:y},end:{x:W-M,y:y},thickness:0.7,color:C.orange}); y-=13; }
+  function para(t, opt){ opt=opt||{}; var sz=opt.size||9, font=opt.bold?fb:f; wrap(t,font,sz,W-2*M-(opt.indent||0)).forEach(function(l){ need(sz+3); page.drawText(l,{x:M+(opt.indent||0),y:y,size:sz,font:font,color:opt.color||C.ink}); y-=sz+3; }); }
+  // label / value pairs in two columns
+  function grid(pairs){
+    var colW=(W-2*M-16)/2, lw=104;
+    for(var i=0;i<pairs.length;i+=2){
+      var rowH=0, cells=[pairs[i], pairs[i+1]].map(function(p,ci){ if(!p) return null; var vl=wrap(p[1],f,8.5,colW-lw-4); rowH=Math.max(rowH, vl.length*10.5); return {p:p, vl:vl, x:M+ci*(colW+16)}; });
+      need(rowH+3);
+      cells.forEach(function(c){ if(!c) return;
+        page.drawText(ascii(c.p[0]),{x:c.x,y:y,size:8,font:f,color:C.grey});
+        c.vl.forEach(function(l,k){ page.drawText(l,{x:c.x+lw,y:y-k*10.5,size:8.5,font:c.p[2]?fb:f,color:c.p[3]||C.ink}); });
+        if(c.p[4]){ var tx=c.x+lw+f.widthOfTextAtSize(c.vl[0],8.5)+4; page.drawText(c.p[4],{x:tx,y:y,size:6.5,font:fb,color:C.blue}); } });
+      y-=rowH+3;
+    }
+  }
+  newPage();
+  // title block
+  page.drawText(ascii(v.customer||'Customer'),{x:M,y:y,size:16,font:fb,color:C.ink}); y-=18;
+  page.drawText(ascii([v.address, v.jurisdiction].filter(Boolean).join('  ·  ')),{x:M,y:y,size:10,font:f,color:C.ink}); y-=13;
+  var si=G.sheetInfo();
+  page.drawText(ascii('Confirmed '+new Date(job.confirmedAt||Date.now()).toLocaleString()+(si?'  ·  template sheet '+si.source+' ('+si.built+')':'')),{x:M,y:y,size:7.5,font:f,color:C.grey}); y-=10;
+  // property
+  if(job.prop){ var pf=job.prop.f, sb=job.prop.sb, pr=sb&&sb.row;
+    section('Property');
+    grid([['Jurisdiction',pf.jurisdiction+(job.prop.postal?' (from mailing address)':'')],['Zoning',pf.zoning||'-'],['Flood',(pf.floodZone||'-')+(pf.bfe!=null?'  BFE '+pf.bfe:'')],['Wind',pf.wind?pf.wind+' mph':'-'],
+      ['Parcel',pf.parcel||'-'],['Sq ft',pf.sqft?Number(pf.sqft).toLocaleString():'-']].concat(pr?[['Setbacks','front '+(pr.front==null?'-':pr.front+' ft')+'  ·  side '+(pr.side==null?'-':pr.side+' ft')+'  ·  rear '+(pr.rear==null?'-':pr.rear+' ft')]]:[]));
+    if(sb && sb.rules.length){ para((sb.reach==='gen'?'Generator rules':'Equipment rules (no generator rule)')+' - '+sb.name+':',{size:8,bold:true}); sb.rules.forEach(function(g){ para('- '+g.cite,{size:8,indent:8,color:C.grey}); }); }
+  }
+  // generator & electrical
+  section('Generator & electrical');
+  var lc=pkg.lc;
+  grid([['Generator',[v.genBrand, v.genKw?v.genKw+' kW':'', v.cooling?v.cooling+'-cooled':'', v.fuel==='lp'?'LP':v.fuel==='ng'?'Natural gas':''].filter(Boolean).join(' ')||'-',true],
+    ['Full load',G.fullLoadBtu(v)?G.fullLoadBtu(v).toLocaleString()+' Btu/hr':'-'],
+    ['Switch',pkg.sw?pkg.sw.text:'-'],['Generator wire',pkg.wire?pkg.wire.text:'-'],
+    ['Load calc min',lc?lc.gen+(pkg.lcU?'  (unmanaged '+pkg.lcU.gen+')':''):'not run',true],['Demand',lc?lc.dem+' VA  ·  '+lc.amps+' A':'-'],
+    ['Feeder / neutral',lc?lc.feed+'  /  '+lc.nwire:'-'],['EGC / GEC',lc?lc.egc+'  /  '+lc.gec:'-']].concat(lc&&lc.autoShed?[['Load shed',lc.autoShed.shed.join(', ')]]:[]));
+  // what was heard, grouped like the summary screen
+  section('Job details');
+  var groups={}, order=[]; G.FIELDS.forEach(function(fl){ if(fl.key==='notes' || isBlank(v[fl.key])) return; if(!groups[fl.group]){ groups[fl.group]=[]; order.push(fl.group); } groups[fl.group].push(fl); });
+  order.forEach(function(gname){ need(24); page.drawText(ascii(gname),{x:M,y:y,size:8.5,font:fb,color:C.ink}); y-=12;
+    grid(groups[gname].map(function(fl){ var val=v[fl.key]; if(fl.key==='fuel') val=val==='lp'?'LP (propane)':'Natural gas'; return [fl.label, String(val), false, null, job.src[fl.key]==='ai'?'AI':job.src[fl.key]==='lookup'?'LOOKUP':null]; })); y-=3; });
+  if(!isBlank(v.notes)){ section('Notes'); para(v.notes,{size:9}); }
+  // code checks
+  var checks=(pkg.checks||[]).filter(function(c){ return c.result!=='info'; });
+  if(checks.length){ section('Code checks');
+    var tag={pass:['PASS',C.green],fail:['FAIL',C.red],warn:['CHECK',C.amber],cant:['NOT HEARD',C.grey],confirm:['CONFIRM',C.amber]};
+    checks.forEach(function(c){ var tg=tag[c.result]||[String(c.result).toUpperCase(),C.grey], body=wrap(c.area+': '+c.rule+(c.found?' - '+c.found:''),f,8,W-2*M-62);
+      need(body.length*10+2); page.drawText(tg[0],{x:M,y:y,size:7,font:fb,color:tg[1]}); body.forEach(function(l,k){ page.drawText(l,{x:M+62,y:y-k*10,size:8,font:f,color:C.ink}); }); y-=body.length*10+2; });
+  }
+  // riser & gas
+  section('Riser & gas');
+  grid([['Riser',job.layout?G.riserFile(job.layout, job.kwDrawing, job.grounding):'not picked'],['Gas iso',pkg.iso&&pkg.iso.name||'-']]);
+  (pkg.gas&&pkg.gas.legs||[]).forEach(function(lg){ para('- '+lg.leg+': '+(lg.size||'?')+' ('+lg.ft+' ft)',{size:8.5,indent:8}); });
+  if(pkg.iso && pkg.iso.notes && pkg.iso.notes.length) para(pkg.iso.notes.join(' '),{size:8,color:C.grey});
+  // flags
+  var fl=summaryFlags(); if(fl.length){ section('Flags'); fl.forEach(function(x){ para('- '+x.t,{size:8.5,color:x.cls==='bad'?C.red:C.ink}); }); }
+  para('The pick sheet, paperwork, load calcs, riser and gas iso follow.',{size:7.5,color:C.grey});
+  var n=doc.getPageCount(); doc.getPages().forEach(function(pg,i){ pg.drawText(ascii('Walkthrough AI  ·  '+(v.customer||'')+'  ·  summary page '+(i+1)+' of '+n),{x:M,y:18,size:7,font:f,color:C.grey}); });
+}
+
 async function downloadPackage(){
   if(!window.PDFLib){ setStatus('err','The PDF library hasn’t loaded — check the connection and try again.',$('pkgStatus')); return; }
   setStatus('busy','Building the package PDF…',$('pkgStatus'));
   try{
     var P=PDFLib, doc=await P.PDFDocument.create(), font=await doc.embedFont(P.StandardFonts.Helvetica), bold=await doc.embedFont(P.StandardFonts.HelveticaBold);
-    var lines=ascii(summaryText()).split('\n'), page=null, y=0, W=612, H=792, M=40, size=9.5, lh=12.5;
-    function np(){ page=doc.addPage([W,H]); y=H-M; }
-    np();
-    lines.forEach(function(line, i){
-      var isHead = i===0 || /^[A-Z][A-Z \-]+(:|$)/.test(line) && !/^\s/.test(line);
-      var f = isHead?bold:font, s = i===0?13:size;
-      // wrap
-      var words=line.split(' '), cur='', out=[], indent=(/^\s+/.exec(line)||[''])[0];
-      words.forEach(function(w){ var t=cur?cur+' '+w:w; if(f.widthOfTextAtSize(t,s)>W-2*M){ out.push(cur); cur=indent+'    '+w; } else cur=t; });
-      out.push(cur);
-      out.forEach(function(t){ if(y<M+lh){ np(); } page.drawText(t,{x:M,y:y,size:s,font:f}); y-=(i===0?lh+6:lh); });
-    });
-    // the paperwork (Estimate, Site Visit, Pre-Checklist, Gas Install), then the load calc sheets (managed, then unmanaged)
+    await summaryPages(doc, font, bold);
+    // the pick sheet, then the paperwork (Estimate, Site Visit, Pre-Checklist, Gas Install), then the load calc sheets (managed, then unmanaged)
+    try{ var pd=await P.PDFDocument.load(await pickSheetBytes()); (await doc.copyPages(pd, pd.getPageIndices())).forEach(function(p){ doc.addPage(p); }); }catch(e){}
     for(var fi=0; fi<(pkg.formPdfs||[]).length; fi++){ try{ var fd=await P.PDFDocument.load(pkg.formPdfs[fi].bytes.slice(0), {ignoreEncryption:true}); (await doc.copyPages(fd, fd.getPageIndices())).forEach(function(p){ doc.addPage(p); }); }catch(e){} }
     for(var li=0; li<(pkg.lcPdf||[]).length; li++){ try{ var ld=await P.PDFDocument.load(pkg.lcPdf[li].bytes.slice(0)); (await doc.copyPages(ld, ld.getPageIndices())).forEach(function(p){ doc.addPage(p); }); }catch(e){} }
     // append the riser drawing when the pack is on the hub
