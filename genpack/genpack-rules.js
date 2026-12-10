@@ -94,6 +94,7 @@
     ['Service', 'svcAmps', 'Service amps', 'select', ['200', '320', '400']],
     ['Service', 'meterType', 'Meter type', 'select', ['meter main', 'meter + disconnect', 'standard meter']],
     ['Service', 'panelBrand', 'Panel brand', 'text'],
+    ['Service', 'panelIssues', 'Panel problems seen', 'text'],
     ['Service', 'panelLoc', 'Panel inside / outside', 'select', ['inside', 'outside']],
     ['Service', 'panelSameWall', 'Panel on meter wall', 'select', YN],
     ['Service', 'meterConduit', 'Meter → panel conduit', 'select', ['wall', 'underground']],
@@ -221,6 +222,7 @@
     if ((r = m(/\b(meter main|meter[- ]main|meter (?:and|\+|plus) (?:a )?disconnect|standard meter)\b/))) put('meterType', /main/.test(r[1]) ? 'meter main' : /disconnect/.test(r[1]) ? 'meter + disconnect' : 'standard meter');
     var pb = grab(/\bpanel[:,]?\s+([a-z][a-z .&-]*?),\s*(?:inside|outside)/);
     if (pb) put('panelBrand', pb);
+    put('panelIssues', grab(/\bpanel (?:issues|problems)[:,]?\s+(.+?)\./));
     if ((r = m(/\bpanel[:,]?\s+[^.]*?\b(inside|outside)\b/))) put('panelLoc', r[1]);
     if (/same wall as the meter/.test(t)) put('panelSameWall', /not (?:on )?(?:the )?same wall/.test(t) ? 'no' : 'yes');
     if ((r = m(/conduit from the meter to the panel goes\s*(up into the wall|into the wall|underground)/))) put('meterConduit', /under/.test(r[1]) ? 'underground' : 'wall');
@@ -621,6 +623,25 @@
      appliances" list and the Loads answers (Range / Ovens / Dryer / Water heater: gas). Either one counts,
      so a gas water heater said under Loads still goes into gas sizing, and one on the gas list is a gas
      (not electric) load in the load calc. */
+  /* Panels and panel problems that change the job (usually a panel replacement on the quote). Matched on
+     the panel brand and the problems seen (narrated, or read off the panel pictures by the AI). */
+  var PANEL_WARN = [
+    [/federal pacific|\bfpe\b|stab-?lok/i, 'Federal Pacific (Stab-Lok) panel: its breakers are known for not tripping. Most inspectors and insurers want it replaced; quote a panel change before tying in a generator.'],
+    [/zinsco|sylvania/i, 'Zinsco / Sylvania-Zinsco panel: breakers can weld to the bus and not trip. Quote a panel replacement.'],
+    [/challenger/i, 'Challenger panel: some Challenger breakers were recalled for overheating. Check the breakers and their condition; these often end in a panel replacement.'],
+    [/pushmatic|bulldog/i, 'Pushmatic / Bulldog panel: obsolete, breakers are hard to get and an interlock or tie-in may not be possible. Plan on a panel replacement.'],
+    [/split[- ]bus|rule of six|no main/i, 'Split-bus panel / no main breaker (rule of six): the generator tie-in needs a main. Plan a panel change or a service-rated ATS.'],
+    [/double[- ]?tap/i, 'Double-tapped breaker(s): fix before the install (one conductor per terminal unless the breaker is listed for two).'],
+    [/scorch|burn|melt|arcing|overheat/i, 'Heat damage in the panel: find and repair it before the install.'],
+    [/corro|rust|water (?:in|damage)/i, 'Corrosion or water in the panel: inspect the bus and breakers; may need replacing.'],
+    [/alumin(?:um|ium) branch|alumin(?:um|ium) (?:15|20)/i, 'Aluminum branch-circuit wiring: AL-rated (CO/ALR) devices or listed pigtails needed where it is touched.'],
+    [/\bfull\b|no (?:open )?spaces?/i, 'Panel is full: no spaces for the generator breaker / load-shed circuits. Plan tandems (if listed) or a subpanel / panel change.']
+  ];
+  function panelFlags(v) {
+    var t = [v.panelBrand, v.panelIssues].filter(Boolean).join(' · ');
+    return PANEL_WARN.filter(function (p) { return p[0].test(t); }).map(function (p) { return p[1]; });
+  }
+
   function gasApplianceList(v) {
     var t = String(v.existingAppliances || '').toLowerCase(), add = [];
     if (v.range === 'gas' && !/\brange\b|cooktop/.test(t)) add.push('range');
@@ -1305,6 +1326,7 @@
   }
 
   global.GenPack = {
+    panelFlags: panelFlags,
     gasApplianceList: gasApplianceList, syncAppliances: syncAppliances,
     SRC: SRC, FIELDS: FIELDS, REQUIRED: REQUIRED,
     useSheet: useSheet, sheetInfo: sheetInfo, estimateToFields: estimateToFields,

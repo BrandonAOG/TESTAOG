@@ -767,6 +767,9 @@ function aiPrompt(){
   "anything else with a rating → other. Do NOT list AC / air handlers here (use ahu1..ahu4) and leave out lighting/receptacle circuits.\n"+
   "Only include a field you can actually read or hear. Never guess a measurement. Use these keys:\n"+lines.join('\n')+"\n"+
   "ahu1..ahu4: write like \"3 ton / 8 kW\" from condenser tonnage and air-handler strip-heat nameplates. sqft, floodZone, bfe, propLineFt, easement: from the survey. "+
+  "panelBrand: from the panel's label or dead-front (e.g. Square D, Siemens, Eaton, GE, Federal Pacific, Zinsco, Challenger, Pushmatic). "+
+  "panelIssues: anything wrong you can see in the panel pictures, in a few words: double-tapped breakers, scorching or melted insulation, corrosion or water, "+
+  "aluminum branch wiring, split-bus / no main breaker, no open spaces, missing dead-front or knockouts. "+
   "meterType: from the meter / main breaker picture. In flags, list anything unreadable, anything you are unsure of, and anything that often causes trouble "+
   "(AC units, hose bibs, windows, gas meter near the generator, panel brand recalls).";
 }
@@ -860,6 +863,7 @@ function summaryFlags(){
   var ai=Object.keys(job.src).filter(function(k){return job.src[k]==='ai';});
   if(ai.length) out.push({cls:'ai',t:ai.length+' value'+(ai.length>1?'s were':' was')+' read by AI from the survey or pictures — check the blue rows.'});
   job.aiFlags.forEach(function(s){ out.push({cls:'ai',t:s}); });
+  G.panelFlags(v).forEach(function(s){ out.push({cls:'bad',t:'⚠ '+s}); });
   var pr=job.prop&&job.prop.f;
   if(pr && pr.floodZone && !isBlank(v.floodZone) && job.src.floodZone!=='lookup' && String(v.floodZone).split(/\s/)[0].toUpperCase()!==String(pr.floodZone).split(/\s/)[0].toUpperCase())
     out.push({cls:'bad',t:'Flood zone is '+v.floodZone+' but Property Lookup says '+pr.floodZone+' for this parcel.'});

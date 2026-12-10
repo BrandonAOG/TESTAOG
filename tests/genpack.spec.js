@@ -146,6 +146,20 @@ test.describe('rules (no browser)', () => {
     expect(ops.find(o => o.id === 'gas_wh').check).toBe(true);
   });
 
+  test('panel warnings: Federal Pacific, Zinsco, Challenger, Pushmatic and problems seen in the panel', () => {
+    const G = rules();
+    expect(G.panelFlags({ panelBrand: 'Federal Pacific' })[0]).toMatch(/Stab-Lok/);
+    expect(G.panelFlags({ panelBrand: 'FPE Stab-Lok' }).length).toBe(1);
+    expect(G.panelFlags({ panelBrand: 'Zinsco' })[0]).toMatch(/Zinsco/);
+    expect(G.panelFlags({ panelBrand: 'Challenger' })[0]).toMatch(/recalled/);
+    expect(G.panelFlags({ panelBrand: 'Pushmatic' })[0]).toMatch(/obsolete/);
+    expect(G.panelFlags({ panelBrand: 'Square D' })).toEqual([]);
+    expect(G.panelFlags({ panelBrand: 'Siemens', panelIssues: 'double taps on 2 breakers, some scorching, panel full' }).length).toBe(3);
+    const heard = G.parseScript('Panel Challenger, inside the garage. Panel issues: double tapped 20 amp.').v;
+    expect(heard.panelBrand.toLowerCase()).toBe('challenger');
+    expect(G.panelFlags(heard).length).toBe(2);
+  });
+
   test('riser layouts rank against what was heard; file names match the packs', () => {
     const G = rules(); const idx = JSON.parse(read('risers/index.json'));
     expect(idx.count).toBe(1326);
