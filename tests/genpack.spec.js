@@ -250,6 +250,21 @@ test.describe('rules (no browser)', () => {
     expect(pool('Panel is in the garage.')).toBeUndefined();
   });
 
+  test('page 2: the panel-to-switch feeder, its EGC and Polaris taps land in the CU / AL wire tables', () => {
+    const G = rules(), L = '200A MM - ATS inside - Attic';
+    const pick = (v) => G.opsSiteVisit(v, { layout: L }).filter(o => o.table).map(o => o.table + '|' + o.col + (o.table === '#polaris-table' ? '|' + o.row : '') + '=' + o.val);
+    const base = { genKw: 26, genBrand: 'Generac', wireMethod: 'THHN', swType: 'ASE', runFt: 50, runType: 'attic', fuel: 'ng' };
+    const al = pick(Object.assign({}, base, { swAmps: 200, swCount: 1, svcAmps: 200, wireMat: 'AL' }));
+    expect(al).toContain('AL Wire|4/0 AL=48');              // 3 x 8 ft line side + 3 x 8 ft load side
+    expect(al).toContain('CU Wire|#6 CU GRN=8');
+    expect(al).toContain('#polaris-table|Straights|250 MCM=3');   // a 3/0 tap won't take 4/0
+    const cu = pick(Object.assign({}, base, { swAmps: 200, swCount: 2, svcAmps: 200, wireMat: 'CU' }));
+    expect(cu).toContain('CU Wire|3/0 CU=96');
+    expect(cu).toContain('#polaris-table|Straights|3/0=6');
+    const par = pick(Object.assign({}, base, { swAmps: 400, swCount: 1, svcAmps: 400, wireMat: 'AL' }));
+    expect(par).toContain('AL Wire|250 AL=96');              // 2 sets
+  });
+
   test('riser layouts rank against what was heard; file names match the packs', () => {
     const G = rules(); const idx = JSON.parse(read('risers/index.json'));
     expect(idx.count).toBe(1326);

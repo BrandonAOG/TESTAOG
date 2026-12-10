@@ -1254,18 +1254,50 @@
     [/^Seal tight straight connector/, 'Seal Tight Straights'], [/^Seal tight 90 connector/, 'Seal Tight 90s'], [/^Seal tight car flex hose/, 'Seal Tight Car-Flex Hose'],
     [/^Myers hub/, 'Myers Hubs'], [/^Minis and\/or strut straps/, 'Mini\'s'], [/^Two-hole strap \(PVC\)/, 'Two Hole Straps PVC'], [/^Sch 40 PVC sticks/, 'PVC Pipe']];
   function formSize(s) { s = pipe(s); return s === '3/4"' ? '¾"' : s === '1/2"' ? '½"' : s; }
+  // "3 x 8 ft (× 2 ATS)" → 48, "3 × 50 ft" → 150, "16 ft" → 16
+  function feetOf(q) {
+    var t = String(q == null ? '' : q), m = /^\s*(?:(\d+)\s*[x×]\s*)?(\d+(?:\.\d+)?)\s*ft\b/i.exec(t); if (!m) return null;
+    var k = /\(\s*[x×]\s*(\d+)/.exec(t);
+    return (m[1] ? +m[1] : 1) * +m[2] * (k ? +k[1] : 1);
+  }
+  // "3/0 CU / 4/0 AL" → the job's material (wire material on the summary, AL when not set); "#6 CU" / "250 MCM AL" → as written
+  function feederPick(size, v) {
+    var t = String(size || ''), C = '(?:(\\d+)\\s*sets?\\s*[x×]\\s*)?(#?\\d+(?:\\/0)?)\\s*(?:MCM|AWG|kcmil)?\\s*';
+    var both = new RegExp(C + 'CU\\s*\\/\\s*' + C + 'AL', 'i').exec(t);
+    if (both) { var cu = v.wireMat === 'CU'; return { size: cu ? both[2] : both[4], mat: cu ? 'CU' : 'AL', sets: +(cu ? both[1] : both[3]) || 1 }; }
+    var one = new RegExp(C + '(CU|AL)\\b', 'i').exec(t);
+    return one ? { size: one[2], mat: one[3].toUpperCase(), sets: +one[1] || 1 } : null;
+  }
+  // the smallest Polaris row on the form that takes the conductor
+  var AWG_ORDER = ['#6', '#4', '#3', '#2', '#1', '1/0', '2/0', '3/0', '4/0', '250', '350', '500'];
+  var POL_ROWS = [['4 AWG', '#4'], ['1/0', '1/0'], ['3/0', '3/0'], ['250 MCM', '250'], ['350 MCM', '350'], ['500 MCM', '500']];
+  function polarisRow(size) {
+    var i = AWG_ORDER.indexOf(size); if (i < 0) return null;
+    for (var j = 0; j < POL_ROWS.length; j++) if (AWG_ORDER.indexOf(POL_ROWS[j][1]) >= i) return POL_ROWS[j][0];
+    return null;
+  }
   function opsPage2(v, ctx) {
     var o = [], sums = {}, pl, w;
     try { pl = pickList(v, ctx); w = wireFor(v); } catch (e) { return o; }
     function put(key, val, op) { if (!sums[key]) { sums[key] = { op: op, val: 0 }; } sums[key].val += val; }
     pl.electrical.forEach(function (l) {
+      // panel-to-switch feeder and its EGC ("3 x 8 ft (× 2 ATS)", "3/0 CU / 4/0 AL", "#6 CU") → the CU / AL wire tables
+      if (/^THHN, (line-side extension|load side)|^EGC, switch to panel/.test(l.part)) {
+        var ft = feetOf(l.qty), fp = feederPick(l.size, v);
+        if (ft && fp) { var egc = /^EGC/.test(l.part), fcol = fp.size + ' ' + fp.mat + (egc && fp.mat === 'CU' && fp.size === '#6' ? ' GRN' : '');
+          put('wire|' + fcol, ft * fp.sets, { table: fp.mat === 'CU' ? 'CU Wire' : 'AL Wire', row: 'Length', col: fcol, label: l.part + ' ' + fp.size + ' ' + fp.mat }); }
+        return;
+      }
       var qn = typeof l.qty === 'number' ? l.qty : (/^\d+(\.\d+)?$/.test(String(l.qty)) ? +l.qty : (/^(\d+) ft$/.test(String(l.qty)) ? +RegExp.$1 : null));
       if (qn == null) return;
       for (var i = 0; i < FIT_ROWS.length; i++) if (FIT_ROWS[i][0].test(l.part)) {
         var col = formSize(l.size); if (!col) return;
         put('fit|' + FIT_ROWS[i][1] + '|' + col, qn, { table: '#fittings-table', row: FIT_ROWS[i][1], col: col, label: FIT_ROWS[i][1] + ' ' + col }); return;
       }
-      if (/Polaris tap/.test(l.part) && /3\/0/.test(l.size)) put('pol|' + l.part, qn, { table: '#polaris-table', row: '3/0', col: /Dual-port/.test(l.part) ? '2-Port' : 'Straights', label: l.part });
+      if (/Polaris tap/.test(l.part)) {
+        var pc = feederPick(l.size, v), prow = pc ? polarisRow(pc.size) : (/3\/0/.test(l.size) ? '3/0' : null);
+        if (prow) put('pol|' + prow + '|' + l.part, qn, { table: '#polaris-table', row: prow, col: /Dual-port/.test(l.part) ? '2-Port' : 'Straights', label: l.part + ' ' + prow });
+      }
       if (/^J-box/.test(l.part)) put('jbox', qn, { scope: /16 x 14/.test(l.size) ? '14"x16"x6" JBOX PVC (Qty)' : '12"x12"x6" JBOX PVC (Qty)', nth: 0, label: 'J-box' });
     });
     var run = +v.runFt || 0;

@@ -2692,7 +2692,10 @@ async function _estimateTextPdf() {
       // the html2canvas scale as (width / windowWidth) = 612/1050 and merges it in,
       // but anything set here OVERRIDES that, which is what spilled the right column
       // off the page. Leave the scale to jsPDF; only pass real html2canvas options.
-      html2canvas: { backgroundColor: '#ffffff', useCORS: true, logging: false, ignoreElements: _estimatePdfIgnoreEl }
+      // windowWidth HERE too: jsPDF does not hand its own windowWidth to html2canvas, so on a phone the
+      // render ran in a 375px window, the phone layout's @media rules applied to the 1050px sheet, it came
+      // out taller than measured, and everything past the fuel section was cut off onto a blank page 2.
+      html2canvas: { backgroundColor: '#ffffff', useCORS: true, logging: false, ignoreElements: _estimatePdfIgnoreEl, windowWidth: CAPTURE_W }
     });
     // Draw the page frame directly in the PDF — even weight on all four sides on
     // every device (the CSS border scaled to a near-invisible hairline on phones).
