@@ -206,6 +206,18 @@ test.describe('rules (no browser)', () => {
     expect(G.opsLoadCalc(v, []).some(o => o.id === 'mgd_pool')).toBe(true);   // the pool comes off the generator load
   });
 
+  test('natural gas with no route said is a house-line tie-in, not a new dedicated meter', () => {
+    const G = rules();
+    const p = G.isoPick({ fuel: 'ng' });
+    expect(p.name).toBe('AC NG-01 Tie-In Existing 2psi House Line - Above-Ground Rigid');
+    expect(p.notes.join(' ')).toMatch(/Gas route not heard/);
+    expect(G.isoPick({ fuel: 'ng', gasRigidFt: 25 }).name).toMatch(/^AC NG-01 /);
+    const said = G.parseScript('Fuel natural gas. The gas company is setting a new dedicated meter at the generator.').v;
+    expect(said.newGasMeter).toBe('yes');
+    expect(G.isoPick(said).name).toMatch(/^AC NG-03 New Dedicated Meter/);
+    expect(G.parseScript('Fuel natural gas, gas meter is on the left side.').v.newGasMeter).toBeUndefined();
+  });
+
   test('riser layouts rank against what was heard; file names match the packs', () => {
     const G = rules(); const idx = JSON.parse(read('risers/index.json'));
     expect(idx.count).toBe(1326);
@@ -812,4 +824,19 @@ test('Property Lookup: typing the address on the summary looks it up too, and a 
   expect(await page.evaluate(() => window.__plSearched)).toBe('15697 Genova Dr');
   await expect(page.locator('#flagList')).toContainText('Jurisdiction is “Collier couty” but Property Lookup says “Collier County”');
   await expect(page.locator('[data-k="sqft"]')).toHaveValue('2200');            // blanks filled from the lookup
+});
+
+test('gas iso: the automatic pick can be changed by hand from the package', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  await confirmJob(page);
+  const auto = await page.evaluate(() => pkg.iso.name);
+  await expect(page.locator('#isoChoose option:checked')).toContainText('★');
+  const other = await page.evaluate(a => [...document.querySelectorAll('#isoChoose option')].map(o => o.value).find(v => v !== a), auto);
+  await page.selectOption('#isoChoose', other);
+  await expect(page.locator('#gasOut')).toContainText('Picked by hand');
+  expect(await page.evaluate(() => pkg.iso.name)).toBe(other);
+  await page.click('text=Go back to the automatic pick');
+  expect(await page.evaluate(() => pkg.iso.name)).toBe(auto);
 });

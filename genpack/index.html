@@ -1005,7 +1005,7 @@ async function buildPackage(){
   if(!(await sheetReady)) return;
   $('packageCard').style.display='';
   var v=job.v;
-  pkg.checks=G.codeChecks(v); pkg.iso=G.isoPick(v); pkg.wire=G.wireFor(v); pkg.sw=G.switchFor(v); pkg.gas=G.gasLegs(v); pkg.spec=G.specFor(v);
+  pkg.checks=G.codeChecks(v); pkg.iso=G.isoPick(v); pkg.isoAuto=pkg.iso.name; if(job.isoPick && pkg.iso.set){ pkg.iso=Object.assign({}, pkg.iso, {name:job.isoPick, file:job.isoPick+'.pdf', notes:['Picked by hand.']}); } pkg.wire=G.wireFor(v); pkg.sw=G.switchFor(v); pkg.gas=G.gasLegs(v); pkg.spec=G.specFor(v);
   renderGen(); renderChecks(); renderGas();
   await loadLayouts(); renderPicks();
   runLoadCalc();
@@ -1051,11 +1051,20 @@ function renderGas(){
     ['Tank', v.fuel==='lp'?esc([v.tankNew, (v.tankCount>1?v.tankCount+' × ':'')+(v.tankGal||'?')+' gal', v.tankPlace, v.dome?v.dome+' dome':''].filter(Boolean).join(' · ')):''],
     ['NG meter', meter],
     ['Notes', esc(iso.notes.join(' '))]
-  ]) + '<div id="isoFlags"></div><div class="btnrow"><button class="btn secondary small" onclick="viewIso()">📄 Open gas iso (filled in)</button></div>';
+  ]) + isoChooser(iso) + '<div id="isoFlags"></div><div class="btnrow"><button class="btn secondary small" onclick="viewIso()">📄 Open gas iso (filled in)</button></div>';
   if(iso.name) isoSlots().then(function(all){ var f=G.isoFill(job.v, all[iso.name]); var fl=f.flags;
     $('isoFlags').innerHTML='<div class="hint">Writes on the iso: '+esc(f.edits.map(function(e){ return e.text; }).join(' · ')||'nothing')+'</div>'+(fl.length?'<ul class="flags">'+fl.map(function(x){return '<li>'+esc(x)+'</li>';}).join('')+'</ul>':''); })
     .catch(function(){ $('isoFlags').innerHTML='<div class="hint">Iso fill-in spots not loaded (isos/slots.json).</div>'; });
 }
+// Change the gas iso by hand when the pick is wrong: every iso in the job's set (AC / LC), the automatic one starred.
+function isoChooser(iso){
+  if(!iso || !iso.set) return '';
+  var set=iso.set, auto=pkg.isoAuto||iso.name, list=G.isoList(set).map(function(n){ return set+' '+n; });
+  return '<label style="margin-top:8px">Gas iso</label><select id="isoChoose" onchange="chooseIso(this.value)">'+
+    list.map(function(n){ return '<option value="'+esc(n)+'"'+(n===iso.name?' selected':'')+'>'+(n===auto?'★ ':'')+esc(n)+'</option>'; }).join('')+'</select>'+
+    (job.isoPick?'<div class="hint">Picked by hand. <a href="#" onclick="chooseIso(\'\');return false">Go back to the automatic pick</a></div>':'');
+}
+function chooseIso(name){ job.isoPick = name && name!==(pkg.isoAuto||'') ? name : null; saveJob(); buildPackage(); }
 var _isoSlots=null;
 function isoSlots(){ if(!_isoSlots) _isoSlots=fetch('../isos/slots.json').then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); }).catch(function(e){ _isoSlots=null; throw e; }); return _isoSlots; }
 // Write a fill plan onto a PDF: white out each spot and print the new text in the same place,

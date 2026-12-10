@@ -148,6 +148,7 @@
     ['Gas', 'ngMeterLoc', 'Gas meter location', 'text'],
     ['Gas', 'ngMeterNew', 'Gas meter new / existing', 'select', ['new', 'existing']],
     ['Gas', 'ngMeterCfh', 'Gas meter rating (cfh)', 'num'],
+    ['Gas', 'newGasMeter', 'New dedicated gas meter', 'select', YN],
     ['Gas', 'tieIn', 'Gas tie-in', 'select', ['', '2 psi house line', 'tee at existing riser', 'existing riser stub', 'separate riser', 'attic CSST']],
     ['Gas', 'existingAppliances', 'Existing gas appliances', 'text'],
     ['Gas', 'tankSpot', 'Tank spot', 'text'],
@@ -316,6 +317,7 @@
       put('ngMeterLoc', grab(/\bgas meter (?:at|on|in)\s+(.+?),\s*(?:new|existing)/)); put('ngMeterNew', /new/.test(r[2]) ? 'new' : 'existing');
     }
     if ((r = m(/\b(?:meter )?rated\s*(\d+)\s*cfh/))) put('ngMeterCfh', +r[1]);
+    if (/\bnew (?:dedicated )?(?:gas )?meter\b|\bdedicated (?:gas )?meter\b|\bsecond gas meter\b/.test(t) && !/\bno (?:new|dedicated) (?:gas )?meter\b/.test(t)) put('newGasMeter', 'yes');
     if (/tie into the 2 psi house line|2 psi house line/.test(t)) put('tieIn', '2 psi house line');
     else if (/tee at the existing riser/.test(t)) put('tieIn', 'tee at existing riser');
     else if (/existing riser stub/.test(t)) put('tieIn', 'existing riser stub');
@@ -802,7 +804,12 @@
       else if (poly && bigPoly) code = 'NG-07';
       else if (poly && rigid) code = firstRigid ? (stand ? 'NG-05' : 'NG-04') : 'NG-06';
       else if (poly) code = stand ? 'NG-06B' : 'NG-06A';
-      else code = 'NG-03';
+      // A new dedicated meter is rare — only when it's said. Otherwise the run starts at the existing meter / house line.
+      else if (v.newGasMeter === 'yes') code = 'NG-03';
+      else {
+        code = stand ? 'NG-02' : 'NG-01';
+        if (!rigid) notes.push('Gas route not heard — picked ' + code + ' (tie into the existing 2 psi house line, rigid on the wall). Say the route or footage, or pick another iso.');
+      }
     } else if (v.fuel === 'lp') {
       var gal = +v.tankGal || 0, ug = v.tankPlace === 'UG', dome = v.dome || '', cnt = +v.tankCount || 1;
       if (v.tankNew === 'existing') {
