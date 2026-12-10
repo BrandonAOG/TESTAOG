@@ -95,6 +95,7 @@
     ['Service', 'meterType', 'Meter type', 'select', ['meter main', 'meter + disconnect', 'standard meter']],
     ['Service', 'panelBrand', 'Panel brand', 'text'],
     ['Service', 'panelIssues', 'Panel problems seen', 'text'],
+    ['Service', 'panelMain', 'Panel main', 'select', ['main breaker', 'main lug']],
     ['Service', 'panelLoc', 'Panel inside / outside', 'select', ['inside', 'outside']],
     ['Service', 'panelSameWall', 'Panel on meter wall', 'select', YN],
     ['Service', 'swLoc', 'Transfer switch goes', 'select', ['at the meter', 'back-to-back with panel', 'inside']],
@@ -198,9 +199,10 @@
 
     if ((r = m(/\bgenerator[:,]?\s+([a-z][^,.]*?)\s*,?\s*(\d+(?:\.\d+)?)\s*(?:kw|kilowatt)/))) {
       var gm = grab(/\bgenerator[:,]?\s+([a-z][^,.]*?)\s*,?\s*\d+(?:\.\d+)?\s*(?:kw|kilowatt)/) || '';
+      if (/\b(?:size|will|probably|be|is|going|gonna|about|around|should|would|it'?s|we|our)\b/i.test(gm) && !/generac|kohler|rehlko|briggs|cummins|champion/i.test(gm)) gm = '';   // "Generator size will probably be 26 kW" is not a model
       var brand = /kohler/i.test(gm) ? 'Kohler' : /generac/i.test(gm) ? 'Generac' : (gm ? 'Other' : '');
-      put('genBrand', brand);
-      put('genModel', gm);
+      if (brand) put('genBrand', brand);
+      if (gm) put('genModel', gm);
       put('genKw', +r[2]);
     }
     if ((r = m(/\b(air|liquid)[- ]cooled\b/))) put('cooling', r[1]);
@@ -242,12 +244,12 @@
       var sents = t.split(/(?<=[.!?])\s+|\n+/), place = null;
       var where = function (x) {
         if (/back[- ]?to[- ]?back|behind the panel|other side of the (?:panel|wall)|drill(?:ed)? through/.test(x)) return 'back-to-back with panel';
-        if (/\binside\b|in the garage|next to the panel|beside the panel/.test(x)) return 'inside';
+        if (/\binside\b|in the garage|next to the panel|beside the panel|(?:right|left) side of (?:the |that |this )?(?:electrical )?panel|between the panel and (?:the )?(?:new )?(?:transfer )?switch|sheet ?rock|drywall/.test(x)) return 'inside';
         if (/(?:next to|beside|by|right of|left of|under|below|at|on) the meter|meter wall|\bmeter\b/.test(x)) return 'at the meter';
         return null;
       };
       sents.forEach(function (x, i) {
-        if (!/\b(?:transfer switch|ats|switch)\b/.test(x) || !/\b(?:put|putting|goes|go|going|mount|mounted|install|installed|installing|place|placed|placing|located|location|be|here|there)\b/.test(x)) return;
+        if (!/\b(?:transfer switch|ats|switch|pass[- ]?through)\b/.test(x) || !/\b(?:put|putting|goes|go|going|mount|mounted|install|installed|installing|place|placed|placing|located|location|be|here|there)\b/.test(x)) return;
         var w = where(x.replace(/\b(?:transfer )?switch(?:es)?\b.*?\b(?:here|there)\b/, ''));
         if (!w && /\bhere\b|\bthere\b|this wall|right here/.test(x)) for (var k = i - 1; k >= Math.max(0, i - 3) && !w; k--) w = where(sents[k]);
         if (w) place = w;
@@ -259,7 +261,7 @@
     if ((r = m(/utility comes from the (left|right)/))) put('utilitySide', r[1]);
     var haz = [];
     [['hose bib', 'hose bib'], ['gas line', 'gas line'], ['ac disconnect', 'AC disconnect']].forEach(function (h) {
-      var sv = seg(/\bservice\b/, [/\bswitch space\b/]);
+      var sv = seg(/\bservice\b(?![- ]rated)/, [/\bswitch space\b/]);
       if (sv.indexOf(h[0]) >= 0) haz.push(h[1]);
     });
     if (haz.length) put('workspace', haz.join(', ')); else if (/\bclear\b/.test(seg(/\butility comes from\b/, [/\.\s/]))) put('workspace', 'clear');
@@ -359,17 +361,33 @@
     function fill(k, val) { if (v[k] === undefined && val !== undefined && val !== null && val !== '' && !(typeof val === 'number' && !isFinite(val))) put(k, val); }
     if ((r = m(/\b(\d{2}(?:\.\d)?)\s*(?:kw|k\.?w\.?|kilowatts?)\b/))) fill('genKw', +r[1]);
     if ((r = m(/\b(generac|kohler|rehlko|briggs|cummins|champion)\b/))) fill('genBrand', /generac/.test(r[1]) ? 'Generac' : /kohler|rehlko/.test(r[1]) ? 'Kohler' : 'Other');
-    if ((r = m(/\b(\d{3})\s*(?:amps?|a)\s+(?:meter(?:[- ]main)?|service|main breaker|disconnect)\b/))) fill('svcAmps', r[1]);
+    if ((r = m(/\b(\d{3})\s*(?:amps?|a)\s+(?:meter(?:[- ]main)?|service(?![- ]rated)|main breaker|disconnect)\b/))) fill('svcAmps', r[1]);
+    // "a 200 amp service rated transfer switch" / "two 200 amp transfer switches"
+    if ((r = m(/\b(?:(a|an|one|1|two|2)\s+)?(\d{3})\s*(?:amps?|a)\s+((?:service[- ]rated\s+)?(?:automatic\s+)?)(?:transfer switch(?:es)?|ats)\b/))) {
+      fill('swAmps', r[2]); fill('swCount', /two|2/.test(r[1] || '') || /switches/.test(r[0]) ? '2' : '1');
+      if (/service[- ]rated/.test(r[3])) fill('swType', 'ASE');
+    }
+    if (/\bmain[- ]?lug\b/.test(t)) fill('panelMain', 'main lug'); else if (/\bmain breaker panel\b|\bpanel\b[^.]*\b\d{3}\s*(?:amp|a) main\b/.test(t)) fill('panelMain', 'main breaker');
+    if (/\bpanel\b[^.]*\b(?:in|inside) (?:the )?garage\b|\b(?:in|inside) (?:the )?garage\b[^.]*\bpanel\b|\binside the panel and the garage\b/.test(t)) fill('panelLoc', 'inside');
     var PB = 'square ?d|siemens|eaton|cutler[- ]hammer|general electric|g\\.?e\\.?|abb|murray|federal pacific|fpe|zinsco|sylvania|challenger|pushmatic|bulldog|westinghouse|homeline|leviton|thomas (?:&|and) betts|crouse[- ]hinds|wadsworth|ite';
     if ((r = new RegExp('\\b(' + PB + ')\\b(?:\\s+\\w+){0,2}?\\s+(?:panel|load ?center|breaker box)').exec(t))) fill('panelBrand', orig(r.index, r[1].length));
     if (/\bback[- ]?to[- ]?back with (?:the )?panel|panel (?:is )?(?:right )?behind (?:the )?meter|meter (?:is )?(?:right )?behind (?:the )?panel/.test(t)) { fill('panelSameWall', 'yes'); fill('panelLoc', 'inside'); }
-    if ((r = m(/\b(?:electrical|electric|wire|generator|power) run[^.]*?(\d+)\s*(?:feet|foot|ft)\b([^.]*)/))) {
+    if ((r = m(/\b(\d+)\s*(?:feet|foot|ft)\s+(?:of\s+)?(?:generator\s+)?(?:wire|wiring|electrical|electric|power)\s*(?:run|wire)?\b([^.]*)/)) || (r = m(/\b(?:electrical|electric|wire|generator|power) run[^.]*?(\d+)\s*(?:feet|foot|ft)\b([^.]*)/))) {
       fill('runFt', +r[1]);
-      var rt = r[0]; fill('runType', /attic/.test(rt) ? 'attic' : /under ?ground|trench|bur(?:y|ied)/.test(rt) ? 'underground' : /along the wall|on the wall|above ground|wall/.test(rt) ? 'above ground' : undefined);
+      var rt = r[0] + ' ' + (r[2] || ''); fill('runType', /attic/.test(rt) ? 'attic' : /under ?ground|trench|bur(?:y|ied)/.test(rt) ? 'underground' : /along the wall|on the wall|above ground|wall/.test(rt) ? 'above ground' : undefined);
     }
     if ((r = m(/\b(\d+(?:\.\d+)?)\s*(?:feet|foot|ft)\s+(?:away )?from (?:the |a )?window/))) fill('windowFt', +r[1]);
+    if (/\b(?:not|n't) in (?:a |the )?flood ?zone\b|\bno flood ?zone\b|\bflood ?zone x\b/.test(t)) fill('floodZone', /zone x/.test(t) ? 'X' : 'no');
+    if (/\bgenerator\b[^.]*\bon (?:a )?stand\b|\belevated stand\b/.test(t)) fill('genOnStand', 'yes'); else if (/\b(?:standard |regular )?concrete pad\b|\bstandard pad\b/.test(t)) fill('genOnStand', 'no');
+    if ((r = m(/\b(?:place|put|set|install|placing|putting)\s+(?:the )?generator\b[^.]*?\b((?:right )?(?:out )?(?:in front of|behind|next to|beside|by|along|on the (?:left|right) side of|at the back of|in the back ?yard|in the side ?yard)\b[^.]*)/))) fill('genSpot', orig(r.index + r[0].indexOf(r[1]), r[1].length).replace(/\s+(?:here|there)\s*$/i, ''));
+    // propane: "the existing 500 gallon (tank)", "50 foot (poly / polly / holly) line off the existing tank"
+    if ((r = m(/\b(existing|new)\s+(?:(\d)\s*(?:x\s*)?)?(120|250|500|1,?000)\s*(?:gallon|gal)\b/))) { fill('fuel', 'lp'); fill('tankNew', r[1]); fill('tankGal', r[3].replace(',', '')); if (r[2]) fill('tankCount', +r[2]); }
+    else if (/\bexisting (?:propane |lp )?tank\b/.test(t)) { fill('tankNew', 'existing'); }
+    if ((r = m(/\b(\d+)\s*(?:feet|foot|ft)\b[^.]*?\b(?:poly|polly|holly|pe)\s*(?:line|run|pipe)?\b/)) || (r = m(/\b(?:poly|polly|holly)\s*(?:line|run|pipe)\b[^.]*?\b(\d+)\s*(?:feet|foot|ft)\b/))) fill('gasPolyFt', +r[1]);
+    if (/\b(?:propane |lp |gas )?tank\b[^.]*\b(?:under ?ground|buried|dome)\b|\bunder ?ground (?:propane |lp )?tank\b/.test(t)) fill('tankPlace', 'UG'); else if (/\babove[- ]?ground (?:propane |lp )?tank\b/.test(t)) fill('tankPlace', 'AG');
     if ((r = m(/\b(\d+(?:\.\d+)?)\s*(?:feet|foot|ft)\s+(?:away )?from (?:the |a )?door/))) fill('doorFt', +r[1]);
-    if (/\bpool\b/.test(t)) {
+    if (/\b(?:no|don'?t see (?:a |any )?|doesn'?t have (?:a )?|there'?s no )pool\b/.test(t)) fill('hasPool', 'no');
+    if (/\bpool\b/.test(t) && v.hasPool !== 'no') {
       fill('hasPool', 'yes');
       if (/(?:not|n't|won't) (?:be )?back(?:ing)? ?up (?:the )?pool|pool (?:is |will be )?not (?:being )?backed/.test(t)) fill('managedLoads', 'pool not backed up');
       var ps = (t.match(/[^.]*\bpool\b[^.]*/g) || []).join(' ');

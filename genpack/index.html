@@ -1622,7 +1622,7 @@ async function summaryPages(doc, f, fb){
 }
 
 /* ---------- homeowner welcome package: four reference sheets, filled in with their job ----------
-   Your new system · During an outage · Safety & clearances · Maintenance & exercise.
+   Your new system · During an outage · The same outage side by side · Safety & clearances · Maintenance & exercise.
    Written in plain language for the homeowner; general guidance, with the manufacturer's manual as the final word. */
 async function welcomePackBytes(){
   if(!window.PDFLib) throw new Error('PDF library not loaded');
@@ -1691,6 +1691,36 @@ async function welcomePackBytes(){
     'Power is back from the utility but the generator keeps running for more than 30 minutes.']);
   p('If you smell gas, see the Safety page first.',{bold:true,color:C.red});
 
+  // 2b - side by side: the same outage with the generator and without it
+  sheet('The same outage, side by side', 'With your generator vs. without one');
+  var well=(job.loads||[]).some(function(L){ return L.type==='well'; }) || /\bwell\b/i.test(String(v.notOnSchedule||''));
+  var rowsVs=[
+    ['When the power goes out', 'Back on by itself in about 10-30 seconds. Day or night, home or away.', 'Dark until the utility restores power - hours, or days to weeks after a hurricane.'],
+    ['Air conditioning', held&&/a\/?c|ac\b/i.test(held)?'Runs (on a managed system it may take turns with other big loads).':'Keeps running - the house stays cool and dry.', 'Off. In Florida the house heats up and humidity builds within hours; mold can follow in a long outage.'],
+    ['Refrigerator & freezer', 'Keep running - no lost food.', 'A closed refrigerator keeps food safe about 4 hours; a full freezer about 48 hours (USDA). Then it gets thrown out.'],
+    ['Lights, outlets, phones, Wi-Fi', 'Work - charge phones, keep internet and security cameras up.', 'Flashlights and car chargers; internet and cameras go down.'],
+    ['Cooking & hot water', (v.range==='gas'?'Gas range works':'Range and oven work')+'; '+(v.waterHeater?'water heater keeps running.':'hot water keeps coming.'), 'Electric range and electric water heater are off.']
+  ].concat(well?[['Water', 'Well pump runs - water and toilets work.', 'Well pump is off - no running water or flushing.']]:[])
+   .concat([['Garage door, gate, security', 'Work normally.', 'Garage door by hand; alarm and gate on battery until it runs out.'],
+    ['Medical equipment & comfort', 'Keeps running (oxygen, CPAP, lift chairs, fans).', 'Off unless on a battery backup.'],
+    ['Portable generators & cords', 'Not needed.', 'Extension cords, refueling every few hours, and carbon monoxide risk if run too close to the house.'],
+    ['You', 'Nothing to do - it switches over and back on its own.', 'Stay with family, a hotel or a shelter, or wait it out in the heat.']]);
+  var cx=[M, M+130, M+130+(W-2*M-130)/2], cw=(W-2*M-130)/2-10;
+  page.drawRectangle({x:cx[1]-4,y:y-6,width:cw+8,height:22,color:P.rgb(0.88,0.96,0.9)});
+  page.drawRectangle({x:cx[2]-4,y:y-6,width:cw+8,height:22,color:P.rgb(0.98,0.9,0.9)});
+  page.drawText('WITH YOUR GENERATOR',{x:cx[1],y:y,size:10,font:fb,color:P.rgb(0.1,0.5,0.25)});
+  page.drawText('WITHOUT ONE',{x:cx[2],y:y,size:10,font:fb,color:C.red});
+  y-=24;
+  rowsVs.forEach(function(r){
+    var a1=wrap(r[1],f,9.5,cw), a2=wrap(r[2],f,9.5,cw), lb=wrap(r[0],fb,9.5,120), n=Math.max(a1.length,a2.length,lb.length), hh=n*12.5+12;
+    lb.forEach(function(l,i){ page.drawText(l,{x:cx[0],y:y-i*12.5,size:9.5,font:fb,color:C.ink}); });
+    a1.forEach(function(l,i){ page.drawText(l,{x:cx[1],y:y-i*12.5,size:9.5,font:f,color:C.ink}); });
+    a2.forEach(function(l,i){ page.drawText(l,{x:cx[2],y:y-i*12.5,size:9.5,font:f,color:C.ink}); });
+    page.drawLine({start:{x:M,y:y-n*12.5+5},end:{x:W-M,y:y-n*12.5+5},thickness:0.6,color:C.line}); y-=hh;
+  });
+  y-=6;
+  p(held?'Your system uses load management, so '+held+' may wait to run while the generator is on. Everything else above runs as shown.':'Your whole house is backed up, so everything above runs as shown.',{size:9,color:C.grey});
+
   // 3 - safety & clearances
   sheet('Safety & clearances', 'Please read and keep');
   h('Carbon monoxide (CO)');
@@ -1751,15 +1781,17 @@ async function downloadPackage(){
   try{
     var P=PDFLib, doc=await P.PDFDocument.create(), font=await doc.embedFont(P.StandardFonts.Helvetica), bold=await doc.embedFont(P.StandardFonts.HelveticaBold);
     await summaryPages(doc, font, bold);
+    // a short page saying what couldn't be attached (riser or iso pack missing, etc.)
+    function notePage(t){ var pg=doc.addPage([612,792]); pg.drawText(ascii(t).slice(0,110),{x:40,y:740,size:10,font:font}); }
     // the pick sheet, then the paperwork (Estimate, Site Visit, Pre-Checklist, Gas Install), then the load calc sheets (managed, then unmanaged)
     try{ var pd=await P.PDFDocument.load(await pickSheetBytes()); (await doc.copyPages(pd, pd.getPageIndices())).forEach(function(p){ doc.addPage(p); }); }catch(e){}
     for(var fi=0; fi<(pkg.formPdfs||[]).length; fi++){ try{ var fd=await P.PDFDocument.load(pkg.formPdfs[fi].bytes.slice(0), {ignoreEncryption:true}); (await doc.copyPages(fd, fd.getPageIndices())).forEach(function(p){ doc.addPage(p); }); }catch(e){} }
     for(var li=0; li<(pkg.lcPdf||[]).length; li++){ try{ var ld=await P.PDFDocument.load(pkg.lcPdf[li].bytes.slice(0)); (await doc.copyPages(ld, ld.getPageIndices())).forEach(function(p){ doc.addPage(p); }); }catch(e){} }
     // append the riser drawing when the pack is on the hub
     try{ var rb=await riserBytes(); var rd=await P.PDFDocument.load(rb); var pages=await doc.copyPages(rd, rd.getPageIndices()); pages.forEach(function(p){ doc.addPage(p); }); }
-    catch(e){ np(); page.drawText(ascii('Riser drawing not attached: '+(job.layout?G.riserFile(job.layout, job.kwDrawing, job.grounding):'no layout')+' - pack not on the hub yet.'),{x:M,y:y,size:size,font:font}); }
+    catch(e){ notePage('Riser drawing not attached: '+(job.layout?G.riserFile(job.layout, job.kwDrawing, job.grounding):'no layout')+' - '+(e&&e.message||'pack not on the hub yet')); }
     if(job.v.fuel){ try{ var ib=await isoBytes(); var idoc=await P.PDFDocument.load(ib); (await doc.copyPages(idoc, idoc.getPageIndices())).forEach(function(p){ doc.addPage(p); }); }
-      catch(e){ np(); page.drawText(ascii('Gas iso not attached: '+(pkg.iso&&pkg.iso.name||'none picked')+' - '+e.message),{x:M,y:y,size:size,font:font}); } }
+      catch(e){ notePage('Gas iso not attached: '+(pkg.iso&&pkg.iso.name||'none picked')+' - '+(e&&e.message||'')); } }
     doc.setTitle('Walkthrough AI - '+ascii(job.v.customer||'job'));
     doc.setKeywords(['AOGGENPACK1:'+btoa(unescape(encodeURIComponent(JSON.stringify({v:job.v,src:job.src,layout:job.layout,grounding:job.grounding,kw:job.kwDrawing}))))+':ENDAOGGENPACK']);
     var bytes=await doc.save(), name='Walkthrough AI - '+ascii(job.v.customer||'job').replace(/[\\/:*?"<>|]/g,'')+'.pdf';

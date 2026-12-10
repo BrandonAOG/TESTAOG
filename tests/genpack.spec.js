@@ -218,6 +218,18 @@ test.describe('rules (no browser)', () => {
     expect(G.parseScript('Fuel natural gas, gas meter is on the left side.').v.newGasMeter).toBeUndefined();
   });
 
+  test('a plain-talk walk-through with propane, attic run and a switch inside by the panel (12/10/26 video 2)', () => {
+    const G = rules();
+    const t = "So we will need a 200 amp service rated transfer switch that we are going to catch that load pipe that goes over through the attic, over to the panel. Our load is going to be inside the panel and the garage. And this electrical panel, it is a Siemens panel. main lug, we will be placing the generator to the right side of that electrical panel. cutting out the sheet rock. We'll do a pass-through between the panel and the new transfer switch right there and then we'll come out, cut the sheet rock, get the generator run up into the attic, and we'll go across the attic and out back behind this garage. It's going to be about a 60 foot generator wire run through the attic. We'll place it over here, probably out in front of this palm tree. Standard concrete pad. We're not in a flood zone. The existing tank is right here in the front yard. The existing 500 gallon. So we're looking at about 50 feet and underground gas poly run. I don't see pool heat or anything on this side, so it'll be a 50 foot Holly line off of the existing tank to the generator. Generator size will probably be 26 kW. Generac generator.";
+    const v = G.parseScript(t).v;
+    expect(v).toMatchObject({ genKw: 26, genBrand: 'Generac', fuel: 'lp', swAmps: '200', swCount: '1', swType: 'ASE', swLoc: 'inside', panelBrand: 'Siemens', panelMain: 'main lug',
+      panelLoc: 'inside', runFt: 60, runType: 'attic', floodZone: 'no', genOnStand: 'no', tankNew: 'existing', tankGal: '500', gasPolyFt: 50, hasPool: 'no' });
+    expect(v.genModel).toBeUndefined();          // "size will probably be" is not a model
+    expect(v.workspace).toBeUndefined();         // "service rated" is not the Service stop
+    expect(v.svcAmps).toBeUndefined();           // 200 amp is the switch here, not the service
+    expect(G.riserRank(JSON.parse(read('risers/index.json')).layouts, v)[0].layout).toMatch(/ATS inside - Attic/);
+  });
+
   test('riser layouts rank against what was heard; file names match the packs', () => {
     const G = rules(); const idx = JSON.parse(read('risers/index.json'));
     expect(idx.count).toBe(1326);
@@ -873,14 +885,14 @@ test('package PDF: the summary is laid out (job, property, generator, details, c
   expect(first).toBeGreaterThan(sum);
 });
 
-test('homeowner welcome package: four reference sheets filled in with the job', async ({ page }) => {
+test('homeowner welcome package: five reference sheets filled in with the job', async ({ page }) => {
   test.skip(test.info().project.name !== 'desktop', 'one run is enough');
   expect(await open(page, '/genpack/')).toEqual([]);
   await readExample(page);
   await confirmJob(page);
   await page.waitForTimeout(1500);
   const r = await page.evaluate(async () => { const b = await welcomePackBytes(); const d = await PDFLib.PDFDocument.load(b); return { pages: d.getPageCount(), title: d.getTitle(), b: Array.from(b) }; });
-  expect(r.pages).toBe(4);
+  expect(r.pages).toBe(5);
   expect(r.title).toBe('Welcome package - Smith');
   if (process.env.SP) require('fs').writeFileSync(process.env.SP + '/welcome.pdf', Buffer.from(r.b));
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('text=🏠 Homeowner welcome package')]);
@@ -903,4 +915,16 @@ test('Package PDF fills every form and prints the paperwork first (once per job)
   const [dl2] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => downloadPackage())]);
   expect(await page.evaluate(() => window.__asks)).toBe(1);
   expect(dl2).toBeTruthy();
+});
+
+test('Package PDF still builds when the riser or iso can\'t be attached (says so on a page instead)', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  await confirmJob(page);
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => { window.AOGConfirm = () => Promise.resolve(false); riserBytes = async () => { throw new Error('pack not on the hub'); }; isoBytes = async () => { throw new Error('iso pack missing'); }; });
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => downloadPackage())]);
+  expect(dl.suggestedFilename()).toMatch(/^Walkthrough AI - /);
+  await expect(page.locator('#pkgStatus')).toContainText('Package PDF saved');
 });
