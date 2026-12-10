@@ -215,15 +215,35 @@
     return p.slice(p.lastIndexOf('/') + 1);
   }
 
+  // "Fill all forms": one entry per form under ALL_KEY; each form takes its own the next time it opens.
+  var ALL_KEY = 'aog_genpack_fill_all';
+  function takeFromAll() {
+    var raw = null, all = null, page = pageName();
+    try { raw = localStorage.getItem(ALL_KEY); } catch (e) { return null; }
+    if (!raw) return null;
+    try { all = JSON.parse(raw); } catch (e) { try { localStorage.removeItem(ALL_KEY); } catch (e2) {} return null; }
+    // A day old means the job is done; don't fill a later job's form with it.
+    if (!all || !all.forms || (all.ts && Date.now() - all.ts > 24 * 3600 * 1000)) { try { localStorage.removeItem(ALL_KEY); } catch (e) {} return null; }
+    var ops = all.forms[page]; if (!ops) return null;
+    delete all.forms[page];
+    try { if (Object.keys(all.forms).length) localStorage.setItem(ALL_KEY, JSON.stringify(all)); else localStorage.removeItem(ALL_KEY); } catch (e) {}
+    return { target: page, ts: all.ts, job: all.job, ops: ops };
+  }
+
   function runPending() {
+    // Walkthrough AI's hidden preview copy of the Load Calc must never take a pending fill.
+    if (/[?&]genpack=preview\b/.test(location.search)) return;
     var raw = null, data = null;
     try { raw = localStorage.getItem(KEY); } catch (e) { return; }
-    if (!raw) return;
+    if (!raw) { data = takeFromAll(); if (data) return fillNow(data); return; }
     try { data = JSON.parse(raw); } catch (e) { try { localStorage.removeItem(KEY); } catch (e2) {} return; }
     if (!data || data.target !== pageName()) return;
     // A fill older than an hour was abandoned; don't surprise someone with it later.
     if (data.ts && Date.now() - data.ts > 3600 * 1000) { try { localStorage.removeItem(KEY); } catch (e) {} return; }
     try { localStorage.removeItem(KEY); } catch (e) {}
+    fillNow(data);
+  }
+  function fillNow(data) {
     var missed = apply(document, data.ops);
     // Let each form re-run its own derived bits and save the filled draft.
     ['applyYNColors', 'calc', 'saveFormData', 'doSave', '_autosaveNow', 'aogScheduleSave'].forEach(function (f) {
@@ -234,7 +254,7 @@
     global.__genpackFilled = { missed: missed.length, ops: (data.ops || []).length };
   }
 
-  global.AOGFill = { apply: apply, locate: locate, KEY: KEY };
+  global.AOGFill = { apply: apply, locate: locate, KEY: KEY, ALL_KEY: ALL_KEY };
 
   // After the form's own restore (forms restore at load + ~100 ms).
   function later() { setTimeout(runPending, 700); }

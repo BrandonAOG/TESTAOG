@@ -206,6 +206,7 @@ details.settings summary::before{content:'⚙ ';color:var(--accent)}
       <button class="btn small secondary" type="button" id="gpsBtn" onclick="gpsLocate(false)" style="text-transform:none;letter-spacing:0">📍 Where I'm standing</button>
     </div>
     <div id="gpsBox"></div>
+    <div id="propBox"></div>
     <div class="hint">Finds the houses nearest you and asks which one you're at, so it never fills in a neighbor's address on its own. Recording the walk-through asks too.</div>
 
     <label style="margin-top:14px">Site survey (PDF or photo)</label>
@@ -272,6 +273,9 @@ details.settings summary::before{content:'⚙ ';color:var(--accent)}
     <div class="sec"><h3>Gas</h3><div id="gasOut"></div></div>
     <div class="sec"><h3>Fill the hub forms</h3>
       <div class="hint" style="margin-top:0">Each one opens the form filled in. It replaces that form's current draft on this device — crew checks stay blank.</div>
+      <button class="btn" style="margin-top:10px" onclick="fillAll()">⚡ Fill all the forms at once</button>
+      <div id="fillAllOut"></div>
+      <div id="formPdfOut"></div>
       <div class="btnrow">
         <button class="btn secondary" onclick="sendTo('site-visit')">📋 Site Visit</button>
         <button class="btn secondary" onclick="sendTo('pre-checklist')">✅ Pre-Checklist</button>
@@ -290,6 +294,8 @@ details.settings summary::before{content:'⚙ ';color:var(--accent)}
   <div class="foot-note">Walkthrough AI · Always On Generators · the estimator confirms every package · not a substitute for a field verification</div>
 </div>
 
+<iframe id="plFrame" title="Property Lookup (hidden)" aria-hidden="true" tabindex="-1" style="position:fixed;left:-10000px;top:0;width:900px;height:700px;border:0;visibility:hidden"></iframe>
+<iframe id="fmFrame" title="Form printer (hidden)" aria-hidden="true" tabindex="-1" style="position:fixed;left:-10000px;top:0;width:1100px;height:1400px;border:0;visibility:hidden"></iframe>
 <iframe id="lcFrame" title="Load calculator (hidden)" aria-hidden="true" tabindex="-1" style="position:fixed;left:-10000px;top:0;width:1100px;height:900px;border:0;visibility:hidden"></iframe>
 
 <script src="../update-banner.js"></script>
@@ -320,7 +326,7 @@ function saveKey(){ try{ localStorage.setItem(K_KEY,$('apiKey').value.trim()); l
 
 /* ---------- job state (device only; pictures stay in memory) ---------- */
 var JOB_KEY = 'aog_genpack_job_v1';
-var job = { v:{}, src:{}, transcript:'', confirmed:false, layout:'', grounding:'Rods', kwDrawing:'', aiFlags:[], loads:[], gps:null };
+var job = { v:{}, src:{}, transcript:'', confirmed:false, layout:'', grounding:'Rods', kwDrawing:'', aiFlags:[], loads:[], gps:null, prop:null };
 var photos = [], survey = null;
 function saveJob(){ try{ job.transcript=$('transcript').value; localStorage.setItem(JOB_KEY, JSON.stringify(job)); }catch(e){} }
 function loadJob(){
@@ -328,16 +334,17 @@ function loadJob(){
   $('transcript').value = job.transcript || '';
   if (job.est) $('estName').textContent = 'Pulled in · ' + (job.estFrom || 'Estimate');
   if (Object.keys(job.v).length) { renderSummary(); }
-  renderGps();
+  renderGps(); renderProp();
+  autoEstimate();
   if (job.confirmed) buildPackage();
 }
 $('transcript').addEventListener('input', function(){ clearTimeout(window._tsT); window._tsT=setTimeout(saveJob,600); });
 function newJob(){
   confirmBox('Start a new Walkthrough AI job? This clears the narration, pictures and summary on this device.','↺ NEW JOB','New Job').then(function(ok){
     if(!ok) return;
-    try{ localStorage.removeItem(JOB_KEY); }catch(e){}
-    job = { v:{}, src:{}, transcript:'', confirmed:false, layout:'', grounding:'Rods', kwDrawing:'', aiFlags:[], loads:[], gps:null };
-    photos=[]; survey=null; gpsPending=null; renderGps(); renderPhotos(); $('surveyName').textContent='No survey yet'; $('estName').textContent='Not pulled in yet'; $('transcript').value='';
+    try{ localStorage.removeItem(JOB_KEY); localStorage.removeItem('aog_genpack_fill_all'); }catch(e){}
+    job = { v:{}, src:{}, transcript:'', confirmed:false, layout:'', grounding:'Rods', kwDrawing:'', aiFlags:[], loads:[], gps:null, prop:null };
+    photos=[]; survey=null; gpsPending=null; renderGps(); $('propBox').innerHTML=''; renderPhotos(); $('surveyName').textContent='No survey yet'; $('estName').textContent='Not pulled in yet'; $('transcript').value='';
     $('summaryCard').style.display='none'; $('packageCard').style.display='none'; setStatus(null);
     window.scrollTo({top:0,behavior:'smooth'});
   });
@@ -371,6 +378,17 @@ function applyEstimate(d, from){
   setStatus('info','Pulled '+n+' items from the Estimate. Narrate or record anything else, then tap ✨ Read the walk-through.');
   return true;
 }
+/* A fresh job pulls in this device's Estimate on its own when it was saved in the last 12 hours
+   (the visit you're on). Older ones are left alone; "Not this job" takes it back out. */
+function autoEstimate(){
+  if(Object.keys(job.v).length || job.est || job.transcript || photos.length) return;
+  var d=null; try{ d=JSON.parse(localStorage.getItem('aog_estimate_draft')||'null'); }catch(e){}
+  if(!d || !d.__saved_at || Date.now()-d.__saved_at>12*3600*1000) return;
+  if(applyEstimate(d, 'this device, saved '+new Date(d.__saved_at).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}))){
+    $('status').innerHTML='<div class="status"><span>Pulled in this device’s Estimate'+(d.name?' for '+esc(d.name):'')+' automatically. <a href="#" onclick="dropEstimate();return false">Not this job</a></span></div>';
+  }
+}
+function dropEstimate(){ job.est=null; job.estFrom=null; saveJob(); $('estName').textContent='Not pulled in yet'; setStatus(null); }
 function useEstimateDraft(){
   var raw=null; try{ raw=localStorage.getItem('aog_estimate_draft'); }catch(e){}
   if(!raw){ setStatus('err','No Estimate saved on this device. Open the Estimate form here, or choose its PDF.'); return; }
@@ -562,7 +580,9 @@ function stopLive(){
       $('liveSave').innerHTML='<div class="hint">Walk-through video recorded ('+(live.blob.size/1048576).toFixed(1)+' MB, no sound). <a href="#" id="liveDl">⤓ Save the video</a> — it isn\'t kept after you leave this page.</div>';
       $('liveDl').onclick=function(ev){ ev.preventDefault(); var a=document.createElement('a'); a.href=URL.createObjectURL(live.blob); a.download='Walk-through '+((job.v&&job.v.customer)||new Date().toLocaleDateString())+'.'+ext; document.body.appendChild(a); a.click(); a.remove(); };
     }
-    setStatus('info','Recorded '+photos.length+' picture'+(photos.length===1?'':'s')+'. Check the transcript, then tap ✨ Read the walk-through.');
+    // Straight on to the read — no extra tap. (One AI read when a key is set; the summary is still yours to confirm.)
+    if($('transcript').value.trim() || photos.length || job.est) readJob();
+    else setStatus('info','Recorded '+photos.length+' picture'+(photos.length===1?'':'s')+' but nothing was heard — type or paste the transcript, then tap ✨ Read the walk-through.');
   };
   if(live.recorder && live.recorder.state!=='inactive'){ live.recorder.onstop=finish; try{ live.recorder.stop(); }catch(e){ finish(); } } else finish();
 }
@@ -632,8 +652,70 @@ function gpsPick(i){
     renderSummary();
   }
   saveJob(); renderGps();
+  lookupProperty(o.label || o.value);
 }
 function gpsCancel(){ gpsPending=null; renderGps(); }
+
+/* ---------- 🗺 Property Lookup, automatic ----------
+   Runs the hub's own Property Lookup in a hidden frame on the verified address (or the summary's),
+   then brings back jurisdiction, zoning, flood zone / BFE, sq ft, wind speed, the district setbacks
+   and the jurisdiction's generator rule. Free — no AI key. It fills blanks only; a different flood
+   zone from what was heard is flagged, not overwritten. */
+var plBusy=false;
+function sleep(ms){ return new Promise(function(r){ setTimeout(r,ms); }); }
+async function lookupProperty(addr){
+  if(!addr || plBusy) return; plBusy=true;
+  var box=$('propBox'); box.innerHTML='<div class="gpsc"><span class="spin"></span> Looking up the property (city limits, zoning, flood, setbacks)…</div>';
+  var fr=$('plFrame');
+  try{
+    await new Promise(function(res,rej){ fr.onload=res; fr.onerror=rej; fr.src='../property-lookup/?walkthrough=1&t='+Date.now(); setTimeout(function(){ rej(new Error('Property Lookup didn’t open')); },25000); });
+    var w=fr.contentWindow, t0=Date.now();
+    while(typeof w.doSearch!=='function' && Date.now()-t0<15000) await sleep(250);
+    if(typeof w.doSearch!=='function') throw new Error('Property Lookup didn’t load');
+    var active=function(){ try{ return w.eval('_lookupActive'); }catch(e){ return 0; } };
+    while(active() && Date.now()-t0<20000) await sleep(300);           // its own start-up lookup of the last place
+    w.__exportData=null;
+    var box2=w.document.getElementById('addr'); box2.value=addr;
+    var p=null; try{ p=w.doSearch(); }catch(e){}
+    var started=false, t1=Date.now();
+    while(Date.now()-t1<45000){
+      await sleep(400);
+      if(active()) started=true;
+      var ed=w.__exportData;
+      if(started && !active() && ed && ed.address) break;
+      // Ambiguous address (several parcels) → look up the spot the estimator verified instead.
+      if(!started && Date.now()-t1>8000 && job.gps && job.gps.verified && typeof w.runLookup==='function'){ started=true; w.__exportData=null; w.runLookup(job.gps.lat, job.gps.lng, {raw:addr}); }
+    }
+    var ed=w.__exportData; if(!ed || !ed.address) throw new Error('no parcel found for that address');
+    await sleep(1200);                                                  // late cards (zoning, wind) land
+    ed=w.__exportData;
+    var sb=null; try{ if(w._sbLoad) await w._sbLoad(); var f=w.setbacksFor && w.setbacksFor(w.__lastCity, w.__lastCounty, ed.zoning); if(f) sb={ name:f.jur.name, reach:f.jur.reach||(f.jur.gen&&f.jur.gen.length?'gen':'equip'), row:f.row||null,
+      rules:(f.jur.gen&&f.jur.gen.length?f.jur.gen:(f.jur.equip||[])).slice(0,3).map(function(g){ return { cite:g.cite, text:String(g.text||'').slice(0,600) }; }) }; }catch(e){}
+    var juris = ed.municipalityLegal || ed.municipality || (ed.county ? ed.county+' County' : '');
+    job.prop={ addr:addr, at:Date.now(), postal:!!w.__cityIsPostal, sb:sb,
+      f:{ jurisdiction:juris, zoning:ed.zoning||'', floodZone:ed.floodZone||'', bfe:ed.bfe, sqft:ed.sqft?+String(ed.sqft).replace(/[^\d.]/g,''):null, wind:ed.windVult||null,
+          parcel:ed.parcelId||'', owner:ed.owner||'', ground:ed.groundElevMed!=null?ed.groundElevMed:null, county:ed.county||'' } };
+    if(Object.keys(job.v).length){ propFill(job.v, job.src); renderSummary(); }
+    saveJob(); renderProp();
+  }catch(e){ box.innerHTML='<div class="gpsc warn">Property Lookup didn’t finish ('+esc(e.message||'error')+'). <a href="#" onclick="lookupProperty(job.v.address||(job.gps&&job.gps.value));return false">Try again</a></div>'; }
+  finally{ plBusy=false; try{ fr.src='about:blank'; }catch(e){} }
+}
+function propFill(v, src){
+  var P=job.prop&&job.prop.f; if(!P) return;
+  var put=function(k,val){ if(val==null||val==='') return; if(isBlank(v[k]) || src[k]==='rule'){ v[k]=val; src[k]='lookup'; } };
+  put('jurisdiction', P.jurisdiction); put('floodZone', P.floodZone); if(P.bfe!=null) put('bfe', P.bfe); if(P.sqft) put('sqft', P.sqft);
+}
+function renderProp(){
+  var P=job.prop, box=$('propBox'); if(!P){ box.innerHTML=''; return; }
+  var f=P.f, sb=P.sb, r=sb&&sb.row, ft=function(x){ return x==null?'—':x+' ft'; };
+  var h='<div class="gpsc"><b>🗺 Property Lookup</b> <span class="hint" style="display:inline">'+esc(P.addr)+'</span>'+
+    '<div style="margin-top:4px">'+[f.jurisdiction&&('<b>'+esc(f.jurisdiction)+'</b>'+(P.postal?' <span style="color:#F59E0B">(from mailing address)</span>':'')), f.zoning&&('Zoning '+esc(f.zoning)), f.floodZone&&('Flood '+esc(f.floodZone)+(f.bfe!=null?' · BFE '+f.bfe:'')), f.wind&&('Wind '+f.wind+' mph'), f.sqft&&(Number(f.sqft).toLocaleString()+' sq ft'), f.parcel&&('Parcel '+esc(f.parcel))].filter(Boolean).join(' · ')+'</div>';
+  if(r) h+='<div style="margin-top:4px">Required setbacks ('+esc(f.zoning)+'): front '+ft(r.front)+' · side '+ft(r.side)+' · rear '+ft(r.rear)+'</div>';
+  else if(sb) h+='<div class="hint">No district setbacks for '+(f.zoning?esc(f.zoning):'this zoning')+' — check the Property Lookup card.</div>';
+  if(sb && sb.rules.length) h+='<details style="margin-top:6px"><summary>'+(sb.reach==='gen'?'⚡ Generator rules':'Equipment rules (no generator rule)')+' — '+esc(sb.name)+'</summary>'+sb.rules.map(function(g){ return '<div class="hint"><b>'+esc(g.cite)+'</b> — '+esc(g.text)+'</div>'; }).join('')+'</details>';
+  h+='<div class="hint">Filled the blanks on the summary (jurisdiction, flood, BFE, sq ft). Setbacks and generator rules are for you to check against the spot.</div></div>';
+  box.innerHTML=h;
+}
 
 async function readJob(){
   if (recWant) { recWant=false; try{rec.stop()}catch(e){} }
@@ -648,6 +730,7 @@ async function readJob(){
   Object.keys(job.est||{}).forEach(function(k){ if(isBlank(v[k])){ v[k]=job.est[k]; src[k]='estimate'; } });
   // the address the estimator verified on site (📍) fills a blank address; a different one is flagged on the summary
   if(job.gps && job.gps.verified && isBlank(v.address)){ v.address=job.gps.value; src.address='gps'; }
+  propFill(v, src);
   if(isBlank(v.wireMethod)){ v.wireMethod=G.defaultMethod(v); src.wireMethod='rule'; }
   if(isBlank(v.wireMat)){ v.wireMat='AL'; src.wireMat='rule'; }
   job.v=v; job.src=src; job.aiFlags=[]; job.confirmed=false; $('packageCard').style.display='none';
@@ -660,10 +743,11 @@ async function readJob(){
       catch(err){ setStatus('err','AI read failed ('+(err&&err.message||'network')+'). The summary below is from the narration only.'); }
       $('readBtn').disabled=false;
     }
-  } else if (!key && (photos.length || survey)) { setStatus('err',(photos.length?photos.length+' picture'+(photos.length>1?'s':''):'')+(photos.length&&survey?' and ':'')+(survey?'the survey':'')+' weren’t read — reading pictures and documents needs the AI key (⚙ AI setup at the top). The summary below is from '+[text?'the narration':'', job.est?'the Estimate':''].filter(Boolean).join(' and ')+(text||job.est?'':'nothing yet')+'.'); $('setBlock').open=true; }
+  } else if (!key && (photos.length || survey)) { setStatus('err',(photos.length?photos.length+' picture'+(photos.length>1?'s':''):'')+(photos.length&&survey?' and ':'')+(survey?'the survey':'')+(photos.length+(survey?1:0)>1?' weren’t':' wasn’t')+' read — reading pictures and documents needs the AI key (⚙ AI setup at the top). The summary below is from '+[text?'the narration':'', job.est?'the Estimate':''].filter(Boolean).join(' and ')+(text||job.est?'':'nothing yet')+'.'); $('setBlock').open=true; }
   else setStatus(null);
   G.syncAppliances(job.v, job.src);   // a gas appliance on the Gas list is a gas load in the load calc
   saveJob(); renderSummary();
+  if(!isBlank(job.v.address) && !(job.prop && sameAddr(job.prop.addr, job.v.address)) && !plBusy) lookupProperty(job.v.address);
   $('summaryCard').scrollIntoView({behavior:'smooth',block:'start'});
 }
 
@@ -727,7 +811,7 @@ function parseJSON(t){ if(!t) return null; var s=t.trim().replace(/^```(?:json)?
   try{return JSON.parse(s);}catch(e){} var a=s.indexOf('{'),b=s.lastIndexOf('}'); if(a>=0&&b>a){ try{return JSON.parse(s.slice(a,b+1));}catch(e){} } return null; }
 
 /* ---------- summary screen ---------- */
-function srcLabel(s){ return {heard:'heard',ai:'AI read',rule:'rule',typed:'typed',estimate:'estimate',gps:'GPS ✓'}[s]||''; }
+function srcLabel(s){ return {heard:'heard',ai:'AI read',rule:'rule',typed:'typed',estimate:'estimate',gps:'GPS ✓',lookup:'Property Lookup'}[s]||''; }
 function renderSummary(){
   $('summaryCard').style.display='';
   var groups={}, order=[];
@@ -776,6 +860,10 @@ function summaryFlags(){
   var ai=Object.keys(job.src).filter(function(k){return job.src[k]==='ai';});
   if(ai.length) out.push({cls:'ai',t:ai.length+' value'+(ai.length>1?'s were':' was')+' read by AI from the survey or pictures — check the blue rows.'});
   job.aiFlags.forEach(function(s){ out.push({cls:'ai',t:s}); });
+  var pr=job.prop&&job.prop.f;
+  if(pr && pr.floodZone && !isBlank(v.floodZone) && job.src.floodZone!=='lookup' && String(v.floodZone).split(/\s/)[0].toUpperCase()!==String(pr.floodZone).split(/\s/)[0].toUpperCase())
+    out.push({cls:'bad',t:'Flood zone is '+v.floodZone+' but Property Lookup says '+pr.floodZone+' for this parcel.'});
+  if(pr && job.prop.postal && job.src.jurisdiction==='lookup') out.push({cls:'',t:'Jurisdiction came from the mailing address (the city-limits service didn’t answer) — check it before permitting.'});
   if(job.gps && job.gps.verified && !isBlank(v.address) && job.src.address!=='gps' && !sameAddr(v.address, job.gps.value))
     out.push({cls:'bad',t:'Address is “'+v.address+'” but on site you verified “'+job.gps.value+'” — wrong job, or the wrong house?'});
   if(v.fuel==='lp' && isBlank(v.tankGal)) out.push({cls:'bad',t:'Propane job with no tank size.'});
@@ -967,7 +1055,46 @@ function runLoadCalc(){
 /* The Load Calc's own report as PDFs: the managed sheet (as filled) and the unmanaged sheet (every Managed box off). */
 // Copy the iframe's ArrayBuffer into this page's realm (pdf-lib checks instanceof).
 function lcBytes(r){ return { name:r.name, managed:r.managed, bytes:Uint8Array.from(new Uint8Array(r.bytes)) }; }
+/* Automatic load management. Nothing said about managed loads, a generator size on the contract, and
+   the whole house needs more than that: shed the air conditioners first (biggest first), then the next
+   biggest sheddable loads, one at a time, re-running the calc after each, until it fits. Essential loads
+   (fridge, freezer, well, septic, lift, elevator, lights…) are never picked. */
+var SHED_APPL = ['car','wh','htub','jac','comp','dehum','golf','irr','fpump','mini','wine'];
+function genKwOf(t){ var m=/(\d+(?:\.\d+)?)\s*KW/i.exec(String(t||'')); return m?+m[1]:0; }
+function autoShed(w, d, read, targetKw){
+  var gv=function(id){ try{ return w.gv?(+w.gv(id)||0):(+((d.getElementById(id)||{}).value)||0); }catch(e){ return 0; } };
+  var el=function(id){ return d.getElementById(id); }, chk=function(id){ var e=el(id); return !!(e&&e.checked); };
+  var ac=[], other=[];
+  for(var i=1;i<=4;i++){ var va=gv('cu'+i)+gv('sh'+i); if(el('mgd_ahu'+i) && va>0) ac.push({ id:'mgd_ahu'+i, name:'AC '+i, va:va }); }
+  ac.sort(function(a,b){ return b.va-a.va; });
+  SHED_APPL.forEach(function(a){ var q=el('qty_'+a)?gv('qty_'+a):0; if(q>0 && el('mgd_'+a) && !(a==='wh'&&chk('gas_wh'))) other.push({ id:'mgd_'+a, name:({car:'EV charger',wh:'Water heater',htub:'Hot tub',jac:'Jacuzzi tub',comp:'Compressor',dehum:'Dehumidifier',golf:'Golf cart',irr:'Irrigation',fpump:'Fountain pump',mini:'Mini-split',wine:'Wine cooler'})[a], va:gv('va_'+a)*q }); });
+  if(chk('has_pool') && el('mgd_pool')) other.push({ id:'mgd_pool', name:'Pool equipment', va:5000, pool:true });
+  [].slice.call(d.querySelectorAll('input[id^="mgd_dry"],input[id^="mgd_range_"],input[id^="mgd_cooktop_"],input[id^="mgd_oven_"]')).forEach(function(c){
+    var k=c.id.slice(4); if(chk('gas_'+k)) return; var q=el('qty_'+k)?gv('qty_'+k):1; if(q>0) other.push({ id:c.id, name:({dry:'Dryer',range:'Range',cooktop:'Cooktop',oven:'Wall oven'})[k.replace(/_?\d+$/,'')]||k, va:gv('va_'+k)*q }); });
+  [].slice.call(d.querySelectorAll('input[id^="xmgd_"]')).forEach(function(c){ var n=c.id.slice(5); if(chk('xgas_'+n)) return; other.push({ id:c.id, name:(el('xname_'+n)||{}).value||'Load', va:gv('xva_'+n)*(gv('xqty_'+n)||1) }); });
+  other=other.filter(function(o){ return o.va>0; }).sort(function(a,b){ return b.va-a.va; });
+  var shed=[], kw=genKwOf(read().gen);
+  ac.concat(other).some(function(c){
+    if(kw && kw<=targetKw) return true;
+    var e=el(c.id); if(!e) return false;
+    e.checked=true; if(c.pool && typeof w.setPoolManaged==='function') w.setPoolManaged(true); else if(typeof w.calc==='function') w.calc();
+    shed.push(c.name+' ('+Math.round(c.va).toLocaleString()+' VA)'); kw=genKwOf(read().gen);
+    return false;
+  });
+  return { shed:shed, kw:kw, fits: kw && kw<=targetKw };
+}
 async function lcPdfs(w, d, mgd, read){
+  pkg.lc.autoShed=null;
+  var target=+job.v.genKw||0;
+  if(!mgd.length && target && genKwOf(pkg.lc.gen)>target){
+    var r=autoShed(w, d, read, target);
+    if(r.shed.length){
+      pkg.lc.unmanagedGen=pkg.lc.gen; var keep={missed:pkg.lc.missed, std:pkg.lc.std};
+      pkg.lc=read(); pkg.lc.missed=keep.missed; pkg.lc.std=keep.std; pkg.lc.managed=true; pkg.lc.autoShed=r;
+      mgd=[].slice.call(d.querySelectorAll('input[type=checkbox][id^="mgd_"],input[type=checkbox][id^="xmgd_"]')).filter(function(c){ return c.checked; });
+      renderLC();
+    }
+  }
   if(typeof w.aogPdfBytes!=='function'){ $('lcPdfOut').innerHTML='<div class="hint">This Load Calc version can’t hand its PDF to Walkthrough AI — use “Open the full Load Calc” and ⎙ PDF.</div>'; return; }
   $('lcPdfOut').innerHTML='<div class="status"><span class="spin"></span><span>Making the load calc PDF'+(mgd.length?'s (managed and unmanaged)':'')+'…</span></div>';
   try{
@@ -985,7 +1112,7 @@ async function lcPdfs(w, d, mgd, read){
 function renderLcPdfs(){
   var P=pkg.lcPdf||[];
   $('lcPdfOut').innerHTML = P.map(function(f,i){ return '<button class="btn secondary small" style="margin:6px 6px 0 0" onclick="saveLcPdf('+i+')">⎙ '+(f.managed?'Managed':'Unmanaged')+' load calc PDF</button>'; }).join('')+
-    (P.length===1 && !P[0].managed ? '<div class="hint">No loads are marked Managed, so there’s one sheet (unmanaged). Mark the load-shed loads on the summary (Managed loads) or in the Load Calc to get the managed sheet too.</div>' : '')+
+    (P.length===1 && !P[0].managed ? '<div class="hint">The whole house fits the generator on the contract'+(+job.v.genKw?'':' (no size given yet)')+', so there’s one sheet (unmanaged). To shed loads anyway, name them on the summary (Managed loads).</div>' : '')+
     '<div class="hint">'+(P.length>1?'Both are':'It’s')+' also added to the package PDF.</div>';
 }
 function saveLcPdf(i){
@@ -1003,6 +1130,9 @@ function renderLC(){
   var h='<div class="lcres">'+[['Min. generator',lc.gen],['Demand VA',lc.dem],['Amps',lc.amps],['Service',lc.svc+' A'],['Feeder',lc.feed],['Neutral',lc.nwire],['EGC',lc.egc],['GEC',lc.gec]]
     .map(function(x){ return '<div><span>'+esc(x[0])+'</span><b>'+esc(x[1]||'—')+'</b></div>'; }).join('')+'</div>';
   if(dflt.length) h+='<div class="gate" style="margin-top:10px">Ran on the calculator\'s defaults for: '+esc(dflt.join(', '))+'. Add them on the summary (or read the panel schedules and nameplates with AI) before trusting the minimum.</div>';
+  if(lc.autoShed) h+='<div class="'+(lc.autoShed.fits?'hint':'err')+'" style="margin-top:8px"><b>Load management picked for you</b> to fit the '+esc(v.genKw)+' kW on the contract: '+esc(lc.autoShed.shed.join(' → '))+'. '+
+    (lc.autoShed.fits?'Check that many load-shed modules are on the estimate.':'Even with all of these shed it still needs '+esc(lc.gen)+' — the generator is too small.')+'</div>';
+  else if(!lc.managed && !(+v.genKw)) h+='<div class="hint" style="margin-top:8px">No generator size on the contract yet, so no managed sheet — add the kW on the summary and the managed sheet sheds the AC first, then the next biggest loads, until it fits.</div>';
   if(pkg.lcU) h+='<div class="hint" style="margin-top:8px"><b>Managed</b> (load shed on): '+esc(lc.gen)+' · '+esc(lc.dem)+' VA &nbsp;|&nbsp; <b>Unmanaged</b> (everything on): '+esc(pkg.lcU.gen)+' · '+esc(pkg.lcU.dem)+' VA</div>';
   if(warn) h+= dflt.length ? '<div class="hint">Contract is '+esc(v.genKw)+' kW vs. '+esc(lc.gen)+' on defaults — recheck once the real loads are in.</div>'
                            : '<div class="err">Contract generator is '+esc(v.genKw)+' kW but the load calc minimum is '+esc(lc.gen)+'. Check the managed loads or the contract.</div>';
@@ -1040,6 +1170,75 @@ function sendTo(target){
   });
 }
 
+/* Every form at once: each one fills itself the next time it's opened (today), no trip through each. */
+function fillAll(){
+  if(!job.confirmed){ setStatus('err','Confirm the summary first.',$('pkgStatus')); return; }
+  var targets=['site-visit','pre-checklist'].concat(job.v.fuel?['gas-install']:[]).concat(['elect-install','load-calcs']);
+  var names=targets.map(function(t){ return FORM_NAMES[t]; });
+  confirmBox('Fill '+names.join(', ')+' for '+(job.v.customer||'this job')+'? Each one replaces that form’s draft saved on this device. They fill themselves when you open them.', '⚡ FILL ALL FORMS', 'Fill all').then(function(ok){
+    if(!ok) return;
+    var forms={};
+    try{
+      targets.forEach(function(t){ forms[t]=opsFor(t); });
+      targets.forEach(function(t){ localStorage.removeItem(FORM_KEYS[t]); });
+      localStorage.setItem('aog_genpack_fill_all', JSON.stringify({ ts:Date.now(), job:(job.v.customer||'')+(job.v.address?' · '+job.v.address:''), forms:forms }));
+    }catch(e){ setStatus('err','Couldn’t hand off to the forms (storage full?).',$('pkgStatus')); return; }
+    $('fillAllOut').innerHTML='<div class="hint" style="color:#22c55e"><b>✓ '+targets.length+' forms are filled</b> — open any of them (today) and it’s ready to check: '+
+      targets.map(function(t){ return '<a href="../'+t+'/">'+esc(FORM_NAMES[t])+'</a>'; }).join(' · ')+'</div>';
+    printForms();
+  });
+}
+
+/* Print the paperwork: each form opens in a hidden frame (filling itself from "Fill all"), its own
+   PDF button is pressed, and the PDF it would have downloaded is kept here instead — the same file
+   the form makes. Estimate (this device's), Site Visit, Pre-Checklist and Gas Install (gas jobs). */
+var PRINT_FN = { 'estimate':'saveFillablePdf', 'site-visit':'saveFillablePdf', 'pre-checklist':'saveEditablePdf', 'gas-install':'saveFillablePdf' };
+var PRINT_NAME = { 'estimate':'Estimate', 'site-visit':'Site Visit', 'pre-checklist':'Pre-Install Checklist', 'gas-install':'Gas Installation' };
+async function formPdf(target){
+  var fr=$('fmFrame');
+  await new Promise(function(res,rej){ fr.onload=res; fr.src='../'+target+'/?t='+Date.now(); setTimeout(function(){ rej(new Error('didn’t open')); },25000); });
+  var w=fr.contentWindow, d=fr.contentDocument, t0=Date.now();
+  if(target!=='estimate'){ while(!w.__genpackFilled && Date.now()-t0<8000) await sleep(250); }
+  await sleep(1200);                                                        // its own restore and autosave settle
+  var caps=[], names=[];
+  try{
+    var oc=w.URL.createObjectURL.bind(w.URL);
+    w.URL.createObjectURL=function(b){ if(b && (/pdf/.test(b.type||'') || b.size>2000)) caps.push(b); return oc(b); };
+    var A=w.HTMLAnchorElement.prototype, oclick=A.click;
+    A.click=function(){ if(this.hasAttribute('download') || /^blob:/.test(this.href||'')){ names.push(this.getAttribute('download')||''); return; } return oclick.call(this); };
+    d.addEventListener('click', function(e){ var a=e.target&&e.target.closest&&e.target.closest('a[download]'); if(a){ names.push(a.getAttribute('download')||''); e.preventDefault(); } }, true);
+    try{ Object.defineProperty(w.navigator,'canShare',{configurable:true,value:function(){ return false; }}); Object.defineProperty(w.navigator,'share',{configurable:true,value:undefined}); }catch(e){}
+    w.open=function(){ return null; }; w.alert=function(){}; w.confirm=function(){ return true; }; w.prompt=function(m,dv){ return dv||''; };
+    w.AOGConfirm=function(){ return Promise.resolve(true); };
+  }catch(e){}
+  var fn=w[PRINT_FN[target]]; if(typeof fn!=='function') throw new Error('no PDF button');
+  try{ await fn.call(w); }catch(e){}
+  var t1=Date.now(); while(!caps.length && Date.now()-t1<40000) await sleep(300);
+  if(!caps.length) throw new Error('no PDF came out');
+  var blob=caps[caps.length-1], buf=await blob.arrayBuffer();
+  return { target:target, name:(names[names.length-1]||PRINT_NAME[target]+' - '+(job.v.customer||'job')+'.pdf'), bytes:Uint8Array.from(new Uint8Array(buf)) };
+}
+async function printForms(){
+  var list=(job.estFrom && /this device/.test(job.estFrom) ? ['estimate'] : []).concat(['site-visit','pre-checklist']).concat(job.v.fuel?['gas-install']:[]);
+  pkg.formPdfs=[]; var out=$('formPdfOut'), bad=[];
+  for(var i=0;i<list.length;i++){
+    out.innerHTML='<div class="status"><span class="spin"></span><span>Printing '+esc(PRINT_NAME[list[i]])+' ('+(i+1)+' of '+list.length+')…</span></div>';
+    try{ pkg.formPdfs.push(await formPdf(list[i])); }catch(e){ bad.push(PRINT_NAME[list[i]]+' ('+e.message+')'); }
+  }
+  try{ $('fmFrame').src='about:blank'; }catch(e){}
+  out.innerHTML=(pkg.formPdfs.length?'<div class="lbl" style="margin-top:10px">🖨 Paperwork PDFs</div>':'')+
+    pkg.formPdfs.map(function(f,i){ return '<button class="btn secondary small" style="margin:6px 6px 0 0" onclick="saveFormPdf('+i+')">⎙ '+esc(PRINT_NAME[f.target])+'</button>'; }).join('')+
+    (bad.length?'<div class="err" style="margin-top:6px">Couldn’t print: '+esc(bad.join('; '))+' — open that form and use its own PDF button.</div>':'')+
+    (pkg.formPdfs.length?'<div class="hint">They’re also in the package PDF, in this order, ahead of the load calcs, riser and iso.</div>':'');
+}
+function saveFormPdf(i){ var f=pkg.formPdfs[i]; if(!f) return; saveBytes(f.bytes, f.name); }
+function saveBytes(bytes, name){
+  var blob=new Blob([bytes],{type:'application/pdf'}), file=null;
+  try{ file=new File([blob], name, {type:'application/pdf'}); }catch(e){}
+  if(file && navigator.canShare && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) && navigator.canShare({files:[file]})){ navigator.share({files:[file], title:name}).catch(function(){}); return; }
+  var a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name; document.body.appendChild(a); a.click(); a.remove();
+}
+
 /* ---------- riser PDF ---------- */
 var _riserSlots=null;
 function riserSlots(){ if(!_riserSlots) _riserSlots=fetch('../risers/slots.json').then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); }).catch(function(e){ _riserSlots=null; throw e; }); return _riserSlots; }
@@ -1064,6 +1263,10 @@ function summaryText(){
   L.push('WALKTHROUGH AI - '+(v.customer||'')+' - '+(v.address||''));
   L.push('Jurisdiction: '+(v.jurisdiction||'-')+'   Confirmed: '+new Date(job.confirmedAt||Date.now()).toLocaleString());
   var si=G.sheetInfo(); if(si) L.push('Template sheet: '+si.source+' (converted '+si.built+', '+si.sha1+')');
+  if(job.prop){ var pf=job.prop.f, pr=job.prop.sb&&job.prop.sb.row;
+    L.push('Property Lookup: '+[pf.jurisdiction, pf.zoning&&'zoning '+pf.zoning, pf.floodZone&&'flood '+pf.floodZone+(pf.bfe!=null?' BFE '+pf.bfe:''), pf.wind&&'wind '+pf.wind+' mph', pf.parcel&&'parcel '+pf.parcel].filter(Boolean).join(', '));
+    if(pr) L.push('  Required setbacks: front '+(pr.front==null?'-':pr.front)+' ft, side '+(pr.side==null?'-':pr.side)+' ft, rear '+(pr.rear==null?'-':pr.rear)+' ft');
+    (job.prop.sb&&job.prop.sb.rules||[]).forEach(function(g){ L.push('  '+g.cite); }); }
   L.push(''); L.push('SUMMARY');
   G.FIELDS.forEach(function(f){ if(!isBlank(v[f.key])) L.push('  '+f.label+': '+v[f.key]+(job.src[f.key]==='ai'?'  [AI read]':'')); });
   L.push(''); L.push('LOAD CALC');
@@ -1101,7 +1304,8 @@ async function downloadPackage(){
       out.push(cur);
       out.forEach(function(t){ if(y<M+lh){ np(); } page.drawText(t,{x:M,y:y,size:s,font:f}); y-=(i===0?lh+6:lh); });
     });
-    // the load calc sheets (managed, then unmanaged)
+    // the paperwork (Estimate, Site Visit, Pre-Checklist, Gas Install), then the load calc sheets (managed, then unmanaged)
+    for(var fi=0; fi<(pkg.formPdfs||[]).length; fi++){ try{ var fd=await P.PDFDocument.load(pkg.formPdfs[fi].bytes.slice(0), {ignoreEncryption:true}); (await doc.copyPages(fd, fd.getPageIndices())).forEach(function(p){ doc.addPage(p); }); }catch(e){} }
     for(var li=0; li<(pkg.lcPdf||[]).length; li++){ try{ var ld=await P.PDFDocument.load(pkg.lcPdf[li].bytes.slice(0)); (await doc.copyPages(ld, ld.getPageIndices())).forEach(function(p){ doc.addPage(p); }); }catch(e){} }
     // append the riser drawing when the pack is on the hub
     try{ var rb=await riserBytes(); var rd=await P.PDFDocument.load(rb); var pages=await doc.copyPages(rd, rd.getPageIndices()); pages.forEach(function(p){ doc.addPage(p); }); }

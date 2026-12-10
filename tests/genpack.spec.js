@@ -483,7 +483,7 @@ test('estimate: pulled from this device or its PDF✎, it fills the summary with
 
 test('AI read: a retired saved model is swapped for the current default and the read still works', async ({ page }) => {
   test.skip(test.info().project.name !== 'desktop', 'one run is enough');
-  await page.addInitScript(() => { try { localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); localStorage.setItem('aog_anthropic_model', 'claude-sonnet-4-5'); localStorage.removeItem('aog_genpack_job_v1'); } catch (e) {} });
+  await page.addInitScript(() => { if (window.top !== window) return; try { localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); localStorage.setItem('aog_anthropic_model', 'claude-sonnet-4-5'); localStorage.removeItem('aog_genpack_job_v1'); } catch (e) {} });   // top page only: the hidden Property Lookup frame loads too
   const models = [];
   await page.route(/api\.anthropic\.com\/v1\/messages/, async r => {
     const body = JSON.parse(r.request().postData()); models.push(body.model);
@@ -597,4 +597,96 @@ test('GPS address: lists the nearest houses, fills only the one the estimator pi
   await page.fill('#transcript', 'Customer is Smith. Address 1238 Example Lane, Naples. Generator 26 kW natural gas.');
   await page.click('#readBtn');
   await expect(page.locator('#flagList')).toContainText('you verified “1234 Example Lane, Naples”');
+});
+
+test('automatic: today\'s Estimate comes in on its own, stopping the recording reads it, and one tap fills every form', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await page.addInitScript(e => {
+    navigator.mediaDevices.getUserMedia = async () => { const cv = document.createElement('canvas'); cv.width = 320; cv.height = 180; const g = cv.getContext('2d'); let n = 0;
+      setInterval(() => { g.fillStyle = `hsl(${n++ * 7 % 360},60%,50%)`; g.fillRect(0, 0, 320, 180); }, 50); return cv.captureStream(10); };
+    window.SpeechRecognition = class { start() { window.__rec = this; } stop() { this.onend && this.onend(); } };
+    window.__say = t => window.__rec.onresult({ resultIndex: 0, results: [Object.assign([{ transcript: t }], { isFinal: true })] });
+    if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1');
+      localStorage.removeItem('aog_genpack_job_v1'); localStorage.setItem('aog_estimate_draft', JSON.stringify(Object.assign({}, e, { __saved_at: Date.now() - 3600e3 }))); }
+    window.AOGConfirm = () => Promise.resolve(true);
+  }, ESTIMATE);
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await expect(page.locator('#estName')).toContainText('Brian Barrett');                 // no tap needed
+  await expect(page.locator('#status')).toContainText('automatically');
+  await page.click('#liveBtn'); await page.waitForTimeout(500);
+  await page.evaluate(() => __say('Service two hundred amp. Meter main.'));
+  await page.click('.lv-btn.stop');
+  await expect(page.locator('#summaryCard')).toBeVisible();                              // read on its own
+  await expect(page.locator('[data-k="customer"]')).toHaveValue('Brian Barrett');
+  await page.evaluate(() => { window.AOGConfirm = () => Promise.resolve(true); document.querySelectorAll('#summaryCard details').forEach(d => { d.open = true; }); });
+  await confirmJob(page);
+  await page.evaluate(() => fillAll());
+  await expect(page.locator('#fillAllOut')).toContainText('forms are filled');
+  // the paperwork prints itself: this device's Estimate, Site Visit, Pre-Checklist, Gas Install (propane job)
+  await expect(page.locator('#formPdfOut button')).toHaveCount(4, { timeout: 120000 });
+  const printed = await page.evaluate(async () => { const out = []; for (const f of pkg.formPdfs) { const d = await PDFLib.PDFDocument.load(f.bytes.slice(0), { ignoreEncryption: true }); out.push([f.target, d.getPageCount() > 0, f.name]); } return out; });
+  expect(printed.map(x => x[0])).toEqual(['estimate', 'site-visit', 'pre-checklist', 'gas-install']);
+  expect(printed.every(x => x[1])).toBe(true);
+  // each form fills itself when opened; the Load Calc's hidden preview copy didn't take its fill
+  await page.goto('/site-visit/'); await page.waitForTimeout(1500);
+  await expect(page.locator('[data-field="customer-name"]')).toHaveValue('Brian Barrett');   // printing it saved it filled
+  await page.goto('/load-calcs/'); await page.waitForTimeout(1500);
+  await expect(page.locator('#j_co')).toHaveValue('Brian Barrett');
+  const left = await page.evaluate(() => Object.keys((JSON.parse(localStorage.getItem('aog_genpack_fill_all') || 'null') || { forms: {} }).forms));
+  expect(left).toEqual(['elect-install']);   // printing already opened (and so filled) the others
+});
+
+test('Property Lookup: after the GPS pick it runs on its own and fills jurisdiction, flood, BFE and sq ft, with setbacks and the generator rule', async ({ page, context }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await context.grantPermissions(['geolocation']);
+  await context.setGeolocation({ latitude: 25.9215, longitude: -81.6992, accuracy: 6 });
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await page.route(/api\.mapbox\.com\/search\/geocode\/v6\/reverse/, r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ features: [
+    { geometry: { coordinates: [-81.6992, 25.9215] }, properties: { full_address: '671 S Barfield Dr, Marco Island, Florida 34145', context: { address: { address_number: '671', street_name: 'S Barfield Dr' }, place: { name: 'Marco Island' } } } }] }) }));
+  // a stand-in Property Lookup with the same hooks the real one has (the real one needs county GIS servers)
+  await page.route(/\/property-lookup\/\?walkthrough=1/, r => r.fulfill({ contentType: 'text/html', body: `<!doctype html><input id="addr"><script>
+    var _lookupActive = 0; window.__exportData = null; window.__lastCity = 'MARCO ISLAND'; window.__lastCounty = 'COLLIER'; window.__cityIsPostal = false;
+    window.searched = null;
+    async function doSearch(){ window.parent.__plSearched = document.getElementById('addr').value; _lookupActive++; await new Promise(r => setTimeout(r, 600));
+      window.__exportData = { address: '671 S BARFIELD DR', county: 'Collier', municipality: 'Marco Island', municipalityLegal: 'City of Marco Island', zoning: 'RSF-3',
+        floodZone: 'AE', bfe: 10, sqft: '2671', windVult: 170, parcelId: '57802200006', owner: 'BARRETT', groundElevMed: 7.8 }; _lookupActive--; }
+    function _sbLoad(){ return Promise.resolve(); }
+    function setbacksFor(c, n, z){ return { jur: { name: 'Marco Island', reach: 'gen', gen: [{ cite: 'Sec. 30-1004(a)(4)', text: 'Generators may project into a required side or rear yard…' }] }, row: { front: 25, side: 7.5, rear: 25 } }; }
+  </script>` }));
+  await page.evaluate(() => { try { localStorage.removeItem('aog_genpack_job_v1'); } catch (e) {} });
+  await page.reload(); await page.waitForTimeout(400);
+  await page.click('#gpsBtn');
+  await page.locator('#gpsBox .opt').first().click();
+  await expect(page.locator('#propBox')).toContainText('City of Marco Island', { timeout: 15000 });
+  expect(await page.evaluate(() => window.__plSearched)).toBe('671 S Barfield Dr, Marco Island, Florida 34145');
+  await expect(page.locator('#propBox')).toContainText('Zoning RSF-3');
+  await expect(page.locator('#propBox')).toContainText('front 25 ft · side 7.5 ft · rear 25 ft');
+  await expect(page.locator('#propBox')).toContainText('Generator rules');
+  await page.fill('#transcript', 'Customer is Barrett.');
+  await page.click('#readBtn');
+  await expect(page.locator('[data-k="jurisdiction"]')).toHaveValue('City of Marco Island');
+  await expect(page.locator('[data-k="bfe"]')).toHaveValue('10');
+  await expect(page.locator('[data-k="sqft"]')).toHaveValue('2671');
+  await page.evaluate(() => { job.v.floodZone = 'X'; job.src.floodZone = 'typed'; renderSummary(); });
+  await expect(page.locator('#flagList')).toContainText('Flood zone is X but Property Lookup says AE');   // what was typed stays, flagged
+});
+
+test('managed load calc: with no managed loads named, it sheds the ACs first, then the biggest loads, until it fits the contract generator', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await page.addInitScript(() => { if (window.top !== window) return; try { localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); } catch (e) {} });
+  const loads = [{ type: 'car', name: 'EV charger', va: 9600, volts: 240, qty: 1 }, { type: 'htub', name: 'Hot tub', va: 6000, volts: 240, qty: 1 }];
+  await page.route(/api\.anthropic\.com\/v1\/messages/, r => r.fulfill({ status: 200, contentType: 'application/json',
+    body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ fields: { sqft: 3600, ahu1: '5 ton / 10 kW', ahu2: '4 ton / 10 kW' }, loads, flags: [] }) }] }) }));
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  await page.evaluate(() => { job.v.managedLoads = ''; job.v.genKw = 26; job.src.genKw = 'typed'; renderSummary(); });
+  await confirmJob(page);
+  await expect(page.locator('#lcPdfOut button')).toHaveCount(2, { timeout: 40000 });
+  const lc = await page.evaluate(() => ({ shed: pkg.lc.autoShed && pkg.lc.autoShed.shed, fits: pkg.lc.autoShed && pkg.lc.autoShed.fits, m: pkg.lc.gen, u: pkg.lcU && pkg.lcU.gen }));
+  expect(lc.shed[0]).toMatch(/^AC /);                      // the AC goes first
+  expect(lc.fits).toBe(true);
+  expect(+/(\d+)/.exec(lc.m)[1]).toBeLessThanOrEqual(26);
+  expect(+/(\d+)/.exec(lc.u)[1]).toBeGreaterThan(26);
+  await expect(page.locator('#lcOut')).toContainText('Load management picked for you');
+  expect(await page.evaluate(() => pkg.lcPdf.map(f => f.managed))).toEqual([true, false]);
 });
