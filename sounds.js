@@ -1,3 +1,11 @@
+/*!
+ * © 2026 Brandon Keilholz — All rights reserved.
+ * Created by Brandon Keilholz. Licensed for use by Always On Generators.
+ * This form, its code, layout, and content are proprietary.
+ * Unauthorized copying, reproduction, or distribution is prohibited and
+ * may result in liability for statutory damages of up to $150,000 per work
+ * for willful infringement under 17 U.S.C. § 504, plus attorney's fees.
+ */
 /* ============================================================
    AOG Sound Engine v1.0.9 — drop-in UI + ambient sounds (no files)
    Pages only include this file. Taps, checkboxes, selects and number inputs are

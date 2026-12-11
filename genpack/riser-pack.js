@@ -1,3 +1,11 @@
+/*!
+ * © 2026 Brandon Keilholz — All rights reserved.
+ * Created by Brandon Keilholz. Licensed for use by Always On Generators.
+ * This form, its code, layout, and content are proprietary.
+ * Unauthorized copying, reproduction, or distribution is prohibited and
+ * may result in liability for statutory damages of up to $150,000 per work
+ * for willful infringement under 17 U.S.C. § 504, plus attorney's fees.
+ */
 /* AOG riser pack reader (format aog-riser-pack-1) — Eric's reader, 12/9/26.
    Each <layout>.json.gz holds every kW and grounding version of one riser layout.
    Images and other parts the PDFs share are stored once; each PDF is rebuilt

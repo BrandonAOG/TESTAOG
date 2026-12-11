@@ -1800,3 +1800,61 @@ test('after the draft site plan, a refresh brings it back with ⚡ Restore (addr
   await expect.poll(() => plan.evaluate(() => { const s = window._aogExportState(); return [s.text, s.notes && s.notes.length, document.getElementById('cust-addr').value]; }), { timeout: 20000 }).toEqual(s0);
   expect(await plan.evaluate(() => window._aogExportState().vec)).toBe(true);
 });
+
+for (const mode of ['ai', 'text']) test('a sideways survey is turned upright before the draft is placed (' + mode + '), and the export keeps it that way', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  test.setTimeout(150000);
+  await useLocalLibs(page.context());
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  await confirmJob(page);
+  if (mode === 'ai') { const b64 = require('fs').readFileSync('/root/.claude/uploads/c1d311dc-4af0-585c-a198-51fd0a18cc48/f84c7a60-survey.pdf').toString('base64');
+    await page.evaluate(b => { survey = { kind: 'pdf', name: 'survey.pdf', b64: b }; localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); }, b64); }
+  else await page.evaluate(async () => { const d = await PDFLib.PDFDocument.create(); const pg = d.addPage([612, 792]); const f = await d.embedFont(PDFLib.StandardFonts.Helvetica);
+    pg.drawRectangle({ x: 80, y: 80, width: 450, height: 630, borderWidth: 1.2, borderColor: PDFLib.rgb(0, 0, 0), color: PDFLib.rgb(1, 1, 1) });
+    for (let i = 0; i < 8; i++) pg.drawText('LOT 12 BLOCK A SURVEY NOTE LINE ' + i, { x: 120 + i * 40, y: 150, size: 12, font: f, rotate: PDFLib.degrees(90) });
+    const b = await d.save(); let s = ''; b.forEach(c => s += String.fromCharCode(c)); survey = { kind: 'pdf', name: 'survey.pdf', b64: btoa(s) }; localStorage.removeItem('aog_anthropic_key'); });
+  await page.route(/api\.anthropic\.com\/v1\/messages/, r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ rotate: 90, genBox: [0.6, 0.05], tankBox: [0.6, 0.55] }) }] }) }));
+  const [plan] = await Promise.all([page.context().waitForEvent('page'), page.click('text=🗺️ Draft site plan')]);
+  plan.on('dialog', d => d.accept());
+  await expect(plan.locator('#aog-plan-ask')).toContainText('Tap the generator', { timeout: 30000 });
+  const st = await plan.evaluate(() => window._aogExportState());
+  expect(st.rot).toBe(90);
+  expect(st.w).toBeGreaterThan(st.h);                  // portrait page turned to read the sideways drawing
+  if (process.env.SP) await plan.screenshot({ path: process.env.SP + '/upright-' + mode + '.png' });
+});
+
+test('a text box turned in Acrobat (/Rotate 90 typewriter note) opens turned, not as a tall narrow box with a letter per line', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  test.setTimeout(90000);
+  await useLocalLibs(page.context());
+  expect(await open(page, '/genpack/')).toEqual([]);
+  const bytes = await page.evaluate(async () => {
+    const d = await PDFLib.PDFDocument.create(); const pg = d.addPage([612, 792]);
+    pg.drawRectangle({ x: 80, y: 80, width: 450, height: 630, borderWidth: 1, borderColor: PDFLib.rgb(0, 0, 0), color: PDFLib.rgb(1, 1, 1) });
+    const font = await d.embedFont(PDFLib.StandardFonts.Helvetica);
+    const ap = d.context.register(d.context.stream('q 0 1 -1 0 524 100 cm BT /Helv 10.5 Tf 2 8 Td (220 LF 4 ft Tall Aluminum Picket Pool / Property Fence) Tj ET Q',
+      { Type: 'XObject', Subtype: 'Form', BBox: [500, 100, 524, 560], Matrix: [1, 0, 0, 1, -500, -100], Resources: { Font: { Helv: font.ref } } }));
+    const ft = d.context.obj({ Type: 'Annot', Subtype: 'FreeText', Rect: [500, 100, 524, 560], Rotate: 90, IT: 'FreeTextTypewriter', DA: PDFLib.PDFString.of('/Helv 10.5 Tf 0 0 0 rg'), F: 4, BS: { W: 1 }, C: [0, 0, 0],
+      Contents: PDFLib.PDFString.of('220 LF 4 ft Tall Aluminum Picket Pool / Property Fence With (2) Outswing Gates'), AP: { N: ap } });
+    const ap2 = d.context.register(d.context.stream('q 0 1 -1 0 178 254 cm BT /Helv 10.5 Tf 2 14 Td (Outswing) Tj 0 -11.76 Td (Gate) Tj ET Q',
+      { Type: 'XObject', Subtype: 'Form', BBox: [154, 254, 178, 298], Matrix: [1, 0, 0, 1, -154, -254], Resources: { Font: { Helv: font.ref } } }));
+    const ft2 = d.context.obj({ Type: 'Annot', Subtype: 'FreeText', Rect: [154, 254, 178, 298], Rotate: 90, IT: 'FreeTextTypewriter', DA: PDFLib.PDFString.of('/Helv 10.5 Tf 0 0 0 rg'), F: 4, BS: { W: 1 }, C: [0, 0, 0],
+      Contents: PDFLib.PDFString.of('Outswing\n    Gate'), AP: { N: ap2 } });
+    pg.node.set(PDFLib.PDFName.of('Annots'), d.context.obj([d.context.register(ft), d.context.register(ft2)]));
+    return Array.from(await d.save());
+  });
+  const f = require('path').join(require('os').tmpdir(), 'rot-freetext.pdf'); require('fs').writeFileSync(f, Buffer.from(bytes));
+  await page.goto('/site-annotator/'); await page.waitForTimeout(2000);
+  if (await page.locator('#restore-discard').isVisible().catch(() => false)) await page.click('#restore-discard');
+  await page.setInputFiles('#file-in', f);
+  await page.locator('#pdfopt-open').click({ timeout: 15000 });
+  await expect.poll(() => page.evaluate(() => (window._aogExportState().notes || []).length), { timeout: 20000 }).toBeGreaterThan(0);
+  const n = await page.evaluate(() => window._aogExportState().notes[0]);
+  expect(n.angle).toBeCloseTo(-Math.PI / 2, 3);       // turned like the PDF says
+  expect(n.w).toBeGreaterThan(n.h * 3);               // and long along its text, not a narrow column
+  // a small box keeps its own two lines ("Outswing / Gate"), not "Outswin / g / Gate"
+  await expect.poll(() => page.evaluate(() => (window._aogExportState().notes || []).length), { timeout: 10000 }).toBe(2);
+  const g = await page.evaluate(() => window._aogExportState().notes.find(x => /Outswing/.test(x.text)));
+  expect(g.h).toBeLessThan(g.w * 0.75);
+});

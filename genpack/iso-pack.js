@@ -1,3 +1,11 @@
+/*!
+ * © 2026 Brandon Keilholz — All rights reserved.
+ * Created by Brandon Keilholz. Licensed for use by Always On Generators.
+ * This form, its code, layout, and content are proprietary.
+ * Unauthorized copying, reproduction, or distribution is prohibited and
+ * may result in liability for statutory damages of up to $150,000 per work
+ * for willful infringement under 17 U.S.C. § 504, plus attorney's fees.
+ */
 /* AOG gas iso pack reader (format aog-iso-pack-1).
    Hub copy (v3.5.0): BASE can be set first (window.AOG_ISO_BASE), packs are fetched as
    <pack>?v=<v> when index.json carries a "v", and a failed fetch can be retried.

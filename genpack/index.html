@@ -2804,7 +2804,9 @@ async function sitePlanSpots(v, L){
   var key=getKey(); if(!key || !survey || navigator.onLine===false) return null;
   var prompt = 'This is a property survey. Find blank areas for text boxes that do not cover the lot, the house, the street or the surveyor\'s title block, notes or legend. '+
     'Each box is about 45% of the page wide and 18% tall. Coordinates are fractions of page 1 (x from the left edge, y from the top edge, 0 to 1), for the box\'s top-left corner. '+
-    'Return STRICT JSON only: {"genBox":[x,y]'+(L.tankLines?',"tankBox":[x,y]':'')+'}';
+    'Also "rotate": how many degrees CLOCKWISE the page must be turned so the drawing and most of its writing read upright — 0, 90, 180 or 270 (a survey drawn or scanned sideways on the page needs 90 or 270). '+
+    'Give the box corners on the page as it is now, not turned. '+
+    'Return STRICT JSON only: {"rotate":0,"genBox":[x,y]'+(L.tankLines?',"tankBox":[x,y]':'')+'}';
   var doc = survey.kind==='pdf' ? {type:'document',source:{type:'base64',media_type:'application/pdf',data:survey.b64}} : {type:'image',source:{type:'base64',media_type:survey.media,data:survey.b64}};
   var r = await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
     headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
@@ -2819,6 +2821,7 @@ function sitePlanBuild(v, L, S){
   var brand = String((v.genBrand||'')+' '+(v.genModel||'')).toLowerCase();
   var P = { title: v.address||'', genKw: +v.genKw||0, liquid: !!L.liquid, lotFt: +v.propLineFt||0, tankGal: L.tank ? String(+v.tankGal||500) : '', gen: g, genLabel: L.genLabel, genPic: /kohler/.test(brand) ? 'kohler' : /briggs/.test(brand) ? 'briggs' : /cummins/.test(brand) ? 'cummins' : 'generac', sw: near(S.sw, 0.05, 0.05), swLabel: L.swLabel,
     genBox: { at: pt(S.genBox) || [0.03,0.72], lines: genLines }, notes: [] };
+  if ([90,180,270].indexOf(+S.rotate)>=0) P.rotate = +S.rotate;   // the survey is sideways: the Site Annotator turns it upright first
   if (L.meterLabel){ P.meter = near(S.meter, 0.08, 0.04); P.meterLabel = L.meterLabel; }
   if (L.ngMeter) P.ngMeter = near(S.ngMeter, 0.07, 0.09);
   if (L.tank){ P.tank = near(S.tank, -0.1, -0.12); P.tankLabel = L.tankLabel; if (L.tankLines) P.tankBox = { at: pt(S.tankBox) || [0.03,0.06], lines: L.tankLines }; }

@@ -1,3 +1,11 @@
+/*!
+ * © 2026 Brandon Keilholz — All rights reserved.
+ * Created by Brandon Keilholz. Licensed for use by Always On Generators.
+ * This form, its code, layout, and content are proprietary.
+ * Unauthorized copying, reproduction, or distribution is prohibited and
+ * may result in liability for statutory damages of up to $150,000 per work
+ * for willful infringement under 17 U.S.C. § 504, plus attorney's fees.
+ */
 /* ============================================================
    Always On Generators – Field Hub
    Scroll Lock  |  scroll-lock.js  |  v1.1.0
