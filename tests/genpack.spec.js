@@ -679,9 +679,11 @@ test('load calc: loads read off panel schedules and nameplates land in the Load 
   expect(await page.evaluate(() => job.loads.length)).toBe(7);
   expect(await page.evaluate(() => job.v.hasPool)).toBe('yes');   // pool pump on the schedule → there's a pool
   await confirmJob(page);
-  await expect(page.locator('#lcOut')).toContainText('7 loads from panel schedules');
+  await expect(page.locator('#lcOut table.lct')).toContainText('Well pump');
   await expect(page.locator('#lcOut')).toContainText('Standard house loads in the calc: Water heater 4,500 VA');
-  await expect(page.locator('#lcOut')).toContainText('Sauna heater 6,000 VA (managed)');
+  await expect(page.locator('#lcOut table.lct tr', { hasText: 'Sauna heater' })).toContainText('6,000');
+  await expect(page.locator('#lcOut table.lct tr', { hasText: 'Sauna heater' })).toContainText('shed (load management)');   // it was on the load-shed module
+  expect(await page.locator('#lcOut table.lct tr', { hasText: 'Water heater' }).count()).toBe(1);                           // not listed twice
   await page.evaluate(() => { window.AOGConfirm = () => Promise.resolve(true); });
   await Promise.all([page.waitForURL(/\/load-calcs\//), page.evaluate(() => sendTo('load-calcs'))]);
   await page.waitForTimeout(1600);
@@ -1344,4 +1346,32 @@ test('with the AI key, the AI picks the best frame of each shot the permit still
   expect(asked).toBeGreaterThan(2);
   const got = await page.evaluate(() => photos.map(p => p.label).sort());
   expect(got).toEqual(['Meter / service', 'Panel schedule']);
+});
+
+test('panel schedule: the AI writes the directory out, the load calc shows where each load came from and what is shed, and a typed schedule PDF is made', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await page.addInitScript(() => { if (window.top !== window) return; try { localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); } catch (e) {} });
+  const loads = [{ type: 'car', name: 'EV charger', va: 9600, volts: 240, qty: 1, from: 'schedule', ckt: '22,24' }, { type: 'htub', name: 'Hot tub', va: 6000, volts: 240, qty: 1, from: 'nameplate' }];
+  const panels = [{ name: 'Main panel', main: '200A main breaker', circuits: [
+    { ckt: '1', label: 'Kitchen GFI', amps: 20, poles: 1 }, { ckt: '2', label: 'A/C condenser', amps: 40, poles: 2 },
+    { ckt: '3', label: 'Bedrooms', amps: 15, poles: 1 }, { ckt: '22,24', label: 'EV charger', amps: 50, poles: 2 }, { ckt: '5', label: 'SPARE' }] }];
+  await page.route(/api\.anthropic\.com\/v1\/messages/, r => r.fulfill({ status: 200, contentType: 'application/json',
+    body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ fields: { sqft: 3600, ahu1: '5 ton / 10 kW', ahu2: '4 ton / 10 kW' }, loads, panels, flags: [] }) }] }) }));
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  expect(await page.evaluate(() => job.panels[0].circuits.length)).toBe(5);
+  await page.evaluate(() => { job.v.managedLoads = ''; job.v.genKw = 26; job.src.genKw = 'typed'; renderSummary(); });
+  await confirmJob(page);
+  await expect(page.locator('#lcPdfOut button')).toHaveCount(2, { timeout: 40000 });
+  const t = page.locator('#lcOut table.lct');
+  await expect(t).toContainText('panel schedule · ckt 22,24');            // where the EV charger came from
+  await expect(t).toContainText('nameplate');
+  await expect(t).toContainText('walk-through (calculator rating)');
+  await expect(t).toContainText('9,600');
+  await expect(t.locator('tr', { hasText: 'AC 1' })).toContainText('shed (load management)');
+  await expect(page.locator('#lcOut')).toContainText('Panel schedule — Main panel');
+  await expect(page.locator('#lcOut')).toContainText('200A main breaker');
+  const pdf = await page.evaluate(async () => { const b = await scheduleBytes(); const d = await PDFLib.PDFDocument.load(b); return { pages: d.getPageCount(), size: b.length }; });
+  expect(pdf.pages).toBe(1);
+  expect(pdf.size).toBeGreaterThan(1500);
 });

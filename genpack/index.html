@@ -1114,10 +1114,14 @@ function aiPrompt(){
   "the hub's Property Lookup screen (parcel, jurisdiction / city or county, zoning, flood zone, lot lines, sq ft), and contracts. Read every one of them.\n"+
   "The transcript is phone speech-to-text: words get run together or misheard (\"metermain\" = meter main, \"uber ground\" = Ufer, \"holly\" = poly). "+
   "Read it for what the estimator MEANT, and fill every field it answers even when the parser missed it (\"Already heard\" shows what the parser got).\n"+
-  "Return STRICT JSON only: {\"fields\":{key:value}, \"loads\":[load], \"shots\":[{\"picture\":n,\"kind\":k}], \"flags\":[string]}.\n"+
+  "Return STRICT JSON only: {\"fields\":{key:value}, \"loads\":[load], \"panels\":[panel], \"shots\":[{\"picture\":n,\"kind\":k}], \"flags\":[string]}.\n"+
+  "panels = each panel schedule (breaker directory) you can see, written out: {\"name\": the panel's name as labeled or \"Panel A\", \"main\": e.g. \"200A main breaker\" or \"main lug\" if seen, "+
+  "\"circuits\": [{\"ckt\": circuit number(s) as written e.g. \"1\" or \"2,4\", \"label\": what it says (\"?\" if unreadable), \"amps\": breaker size if seen, \"poles\": 1 or 2}]} in circuit order. "+
+  "Copy what is written — don't invent circuits. Mark blank ones SPARE or SPACE as written.\n"+
   "loads = every load you can read off a panel schedule, breaker label or nameplate, for the hub's NEC load calc: "+
   "{\"type\": one of "+G.LOAD_TYPES.join(' | ')+", \"name\": short label as written, \"va\": nameplate VA (or volts x amps; breaker size x volts x 0.8 only if nothing better — say so in flags), "+
-  "\"volts\": 120 or 240, \"qty\": number, \"gas\": true|false, \"managed\": true if on a load-shed module, \"hp\": motor HP for pool pumps}. "+
+  "\"volts\": 120 or 240, \"qty\": number, \"gas\": true|false, \"managed\": true if on a load-shed module, \"hp\": motor HP for pool pumps, "+
+  "\"from\": \"schedule\" or \"nameplate\", \"ckt\": its circuit number(s) on the schedule when known}. "+
   "Codes: wh water heater, ref refrigerator, frz freezer, dw dishwasher, disp disposal, rh range hood, mw microwave, ice ice maker, mini mini-split, comp compressor, car EV charger, golf golf cart, wine wine cooler, "+
   "jac jacuzzi tub, shut hurricane shutters, soft water softener, sept septic, irr irrigation, well well pump, fpump fountain pump, elev elevator, gdo garage door, dehum dehumidifier, lift boat lift, htub hot tub, gate gate, cvac central vac, land landscape lighting; "+
   "anything else with a rating → other. Do NOT list AC / air handlers here (use ahu1..ahu4) and leave out lighting/receptacle circuits.\n"+
@@ -1176,6 +1180,8 @@ async function aiReadWith(text, model){
   });
   (data.flags||[]).forEach(function(s){ if(typeof s==='string') job.aiFlags.push(s); });
   job.loads=(Array.isArray(data.loads)?data.loads:[]).filter(function(L){ return L && G.LOAD_TYPES.indexOf(L.type)>=0; });
+  job.panels=(Array.isArray(data.panels)?data.panels:[]).filter(function(pn){ return pn && Array.isArray(pn.circuits) && pn.circuits.length; })
+    .map(function(pn){ return { name:String(pn.name||'Panel'), main:pn.main?String(pn.main):'', circuits:pn.circuits.map(function(c){ return { ckt:String(c.ckt==null?'':c.ckt), label:String(c.label==null?'':c.label), amps:+c.amps||null, poles:+c.poles||null }; }) }; });
   // what each picture shows, for the photo checklist (the survey isn't counted: pictures are sent after it)
   (Array.isArray(data.shots)?data.shots:[]).forEach(function(x){ var i=(+x.picture||0)-1, t=SHOT_TAGS.filter(function(y){ return y[0]===x.kind; })[0];
     if(photos[i] && SHOT_NAMES[x.kind]){ photos[i].kind=x.kind; if(t && (!photos[i].label || /\?$/.test(photos[i].label) || photos[i].fromVideo)) photos[i].label=t[1]; } });
@@ -1805,14 +1811,113 @@ function renderLC(){
     var told=[v.waterHeater?'water heater':'', v.range?'range':'', v.dryer?'dryer':''].filter(Boolean), guess=['water heater','range','dryer'].filter(function(x){ return told.indexOf(x)<0; });
     h+='<div class="hint"><b>Standard house loads in the calc:</b> '+esc(lc.std.join(' · '))+(guess.length?' — <span style="color:#F59E0B">'+esc(guess.join(', '))+' not said on the walk-through, so the calculator\'s default (electric) was used. Set gas or electric on the summary.</span>':'')+'</div>';
   }
-  var L=job.loads||[];
-  h+= L.length ? '<div class="hint"><b>'+L.length+' load'+(L.length>1?'s':'')+' from panel schedules / nameplates went in:</b> '+esc(L.map(function(x){ return (x.qty>1?x.qty+'× ':'')+(x.name||x.type)+(x.gas?' (gas)':x.va?' '+Math.round(x.va).toLocaleString()+' VA':'')+(x.managed?' (managed)':''); }).join(' · '))+'</div>'
-               : '<div class="hint">No panel-schedule or nameplate loads were read — the calculator used its standard house loads. Snap the panel schedule and big-load nameplates and run Read again to fill them in.</div>';
+  h+=lcTable();
+  if(!(job.loads||[]).length) h+='<div class="hint">No panel-schedule or nameplate loads were read — the calculator used its standard house loads. Snap the panel schedule and big-load nameplates and run Read again to fill them in.</div>';
+  h+=scheduleBlock();
   if(lc.missed) h+='<div class="hint">'+lc.missed+' item'+(lc.missed>1?'s':'')+' couldn’t be placed in the calculator — check them when you open it.</div>';
   h+='<button class="btn" style="margin-top:10px" onclick="sendTo(\'load-calcs\')">🧮 Open the full Load Calc filled in</button>';
   h+='<div class="hint">Default appliance ratings from the calculator unless nameplates were read. Elevators and breaker-based cooking ratings run high — fix them from nameplates in the Load Calc.</div>';
   $('lcOut').innerHTML=h+'<div id="lcPdfOut"></div>';
   if(pkg.lcPdf && pkg.lcPdf.length && (!pkg.lc.managed || pkg.lcPdf.length>1)) renderLcPdfs();
+}
+
+/* WHAT WENT INTO THE LOAD CALC — every load, where it came from (panel schedule, nameplate, the walk-through, or the
+   calculator's standard house load) and what the generator does with it: always on, shed by load management, or gas. */
+var LOAD_NAMES={ wh:'Water heater', ref:'Refrigerator', frz:'Freezer', dw:'Dishwasher', disp:'Disposal', rh:'Range hood', mw:'Microwave', ice:'Ice maker', mini:'Mini-split',
+  comp:'Compressor', car:'EV charger', golf:'Golf cart', wine:'Wine cooler', jac:'Jacuzzi tub', shut:'Hurricane shutters', soft:'Water softener', sept:'Septic', irr:'Irrigation',
+  well:'Well pump', fpump:'Fountain pump', elev:'Elevator', gdo:'Garage door', dehum:'Dehumidifier', lift:'Boat lift', htub:'Hot tub', gate:'Gate', cvac:'Central vac', land:'Landscape lighting' };
+function shedNames(){ var a=(pkg.lc&&pkg.lc.autoShed&&pkg.lc.autoShed.shed)||[]; return a.map(function(x){ return String(x).replace(/\s*\([^)]*\)\s*$/,'').toLowerCase(); }); }
+function lcRows(){
+  var v=job.v, shed=shedNames(), rows=[];
+  var isShed=function(name, managed){ var m=String(name||'').toLowerCase().trim(); return managed || (!!m && shed.some(function(n){ return n && (m.indexOf(n)>=0 || n.indexOf(m)>=0); })); };
+  for(var i=1;i<=4;i++){ var t=v['ahu'+i]; if(!isBlank(t)) rows.push({ load:'AC '+i+' — '+t, src:job.src['ahu'+i]==='ai'?'nameplate':'walk-through', va:'', st:isShed('AC '+i, false)?'shed':'on' }); }
+  (job.loads||[]).forEach(function(L){
+    var nm=(L.qty>1?L.qty+'× ':'')+(L.name||LOAD_NAMES[L.type]||L.type);
+    rows.push({ load:nm, src:L.from==='nameplate'?'nameplate':L.from==='schedule'?'panel schedule'+(L.ckt?' · ckt '+L.ckt:''):'panel schedule / nameplate',
+      va:L.gas?'':(+L.va?Math.round(+L.va*(+L.qty||1)).toLocaleString():''), st:L.gas?'gas':isShed(L.name||LOAD_NAMES[L.type]||'', !!L.managed)?'shed':'on' });
+  });
+  var have=(job.loads||[]).map(function(L){ return L.type; });
+  ((pkg.lc&&pkg.lc.std)||[]).forEach(function(x){ var m=/^(.*?)\s+([\d,]+)\s*VA$/.exec(String(x)); var nm=m?m[1]:String(x);
+    if(/water/i.test(nm)&&have.indexOf('wh')>=0 || /dry/i.test(nm)&&have.indexOf('dryer')>=0 || /range/i.test(nm)&&have.indexOf('range')>=0) return;   // the schedule already gave it
+    var said=/water/i.test(nm)?v.waterHeater:/range|cook/i.test(nm)?v.range:/dry/i.test(nm)?v.dryer:'';
+    var gas=!m && /\sgas$/i.test(String(x)); if(gas) nm=String(x).replace(/\s+gas$/i,'');
+    rows.push({ load:nm, src:said?'walk-through (calculator rating)':'standard house load', va:m?m[2]:'', st:gas?'gas':isShed(nm,false)?'shed':'on' }); });
+  if(v.hasPool==='yes') rows.push({ load:'Pool equipment', src:'walk-through', va:'', st:isShed('pool equipment', /pool/i.test(v.managedLoads||''))?'shed':'on' });
+  return rows;
+}
+function lcTable(){
+  var rows=lcRows(); if(!rows.length) return '';
+  var ST={on:'<span style="color:#10B981">● always on</span>', shed:'<span style="color:#F59E0B">◐ shed (load management)</span>', gas:'<span style="color:var(--text2)">gas</span>'};
+  return '<details class="grp" open style="margin-top:10px"><summary>What went into the load calc<span class="cnt">'+rows.length+' loads</span></summary>'+
+    '<div style="overflow-x:auto"><table class="lct" style="width:100%;border-collapse:collapse;font-size:12px"><tr style="text-align:left;color:var(--text2)"><th style="padding:4px">Load</th><th style="padding:4px">From</th><th style="padding:4px;text-align:right">VA</th><th style="padding:4px">With the generator</th></tr>'+
+    rows.map(function(r){ return '<tr style="border-top:1px solid var(--border)"><td style="padding:4px">'+esc(r.load)+'</td><td style="padding:4px;color:var(--text2)">'+esc(r.src)+'</td><td style="padding:4px;text-align:right">'+esc(r.va)+'</td><td style="padding:4px">'+ST[r.st]+'</td></tr>'; }).join('')+
+    '</table></div><div class="hint">“Standard house load” = the calculator’s own rating, used when no nameplate or schedule gave one.</div></details>';
+}
+
+/* PANEL SCHEDULE — the breaker directory the AI wrote out from the picture, as a clean typed schedule (odd circuits
+   on the left, even on the right, like the panel), with what each circuit is in the load calc and whether the
+   generator keeps it on or sheds it. Saved as a PDF and added to the Package PDF. */
+function circuitInfo(c){
+  var n=String(c.ckt).split(/[^0-9]+/).filter(Boolean), L=(job.loads||[]).filter(function(x){ return x.ckt && String(x.ckt).split(/[^0-9]+/).some(function(k){ return n.indexOf(k)>=0; }); })[0];
+  if(!L){ var lab=String(c.label).toLowerCase();
+    var ac=/\b(a\/?c|ac|cond|condenser|air ?handler|ahu|a\/h|heat ?strip|cu\b)/.test(lab); if(ac) return { calc:'AC', st:shedNames().some(function(x){ return /^ac/.test(x); })?'shed':'on' }; return null; }
+  var shed=shedNames(), nm=String(L.name||LOAD_NAMES[L.type]||'').toLowerCase();
+  return { calc:(L.name||LOAD_NAMES[L.type]||L.type)+(+L.va?' · '+Math.round(+L.va).toLocaleString()+' VA':''), st:L.gas?'gas':(L.managed||(!!nm && shed.some(function(x){ return x && (nm.indexOf(x)>=0||x.indexOf(nm)>=0); })))?'shed':'on' };
+}
+function sideOf(c){ var n=+(String(c.ckt).match(/\d+/)||[0])[0]; return n%2?'L':'R'; }
+function cktNum(c){ return +(String(c.ckt).match(/\d+/)||[0])[0]; }
+function sideList(pn, side){ return pn.circuits.filter(function(c){ return sideOf(c)===side; }).sort(function(a,b){ return cktNum(a)-cktNum(b); }); }
+function scheduleBlock(){
+  var P=job.panels||[];
+  if(!P.length) return '<div class="hint" style="margin-top:8px"><b>Panel schedule:</b> none read yet — with the AI key, a clear picture of the breaker directory is written out here as a typed schedule.</div>';
+  return P.map(function(pn,pi){
+    var L=sideList(pn,'L'), R=sideList(pn,'R'), n=Math.max(L.length,R.length), rows='';
+    var cell=function(c){ if(!c) return '<td></td><td></td><td></td>'; var inf=circuitInfo(c);
+      return '<td style="padding:3px;color:var(--text2)">'+esc(c.ckt)+'</td><td style="padding:3px">'+esc(c.label)+(inf?'<div style="font-size:11px;color:'+(inf.st==='shed'?'#F59E0B':inf.st==='gas'?'var(--text2)':'#10B981')+'">'+esc(inf.calc)+' · '+(inf.st==='shed'?'shed':inf.st==='gas'?'gas':'on')+'</div>':'')+'</td>'+
+        '<td style="padding:3px;white-space:nowrap">'+(c.amps?c.amps+'A':'')+(c.poles===2?' 2P':'')+'</td>'; };
+    for(var i=0;i<n;i++) rows+='<tr style="border-top:1px solid var(--border)">'+cell(L[i])+cell(R[i])+'</tr>';
+    return '<details class="grp" style="margin-top:10px"><summary>Panel schedule — '+esc(pn.name)+'<span class="cnt">'+pn.circuits.length+' circuits'+(pn.main?' · '+esc(pn.main):'')+'</span></summary>'+
+      '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">'+rows+'</table></div>'+
+      '<div class="btnrow" style="margin-top:8px"><button type="button" class="btn secondary small" onclick="saveSchedulePdf()">⎙ Panel schedule PDF</button></div>'+
+      '<div class="hint">Written out from the picture by the AI — check it against the panel. It’s also added to the Package PDF.</div></details>';
+  }).join('');
+}
+async function scheduleBytes(){
+  if(!window.PDFLib) throw new Error('PDF library not loaded');
+  var P=PDFLib, doc=await P.PDFDocument.create(), f=await doc.embedFont(P.StandardFonts.Helvetica), fb=await doc.embedFont(P.StandardFonts.HelveticaBold);
+  var W=612, H=792, M=36, v=job.v, orange=P.rgb(0.96,0.41,0), grey=P.rgb(0.45,0.45,0.45), line=P.rgb(0.75,0.75,0.75), amber=P.rgb(0.85,0.5,0), green=P.rgb(0.05,0.55,0.35);
+  var clip=function(t, font, sz, w){ t=ascii(t); while(t && font.widthOfTextAtSize(t,sz)>w) t=t.slice(0,-1); return t; };
+  (job.panels||[]).forEach(function(pn){
+    var page=doc.addPage([W,H]), y=H-M;
+    page.drawText('ALWAYS ON GENERATORS',{x:M,y:y-2,size:9,font:fb,color:orange});
+    var title='PANEL SCHEDULE - '+ascii(pn.name).toUpperCase(); page.drawText(title,{x:W-M-fb.widthOfTextAtSize(title,13),y:y-5,size:13,font:fb}); y-=22;
+    [[ 'Customer', v.customer ], [ 'Address', v.address ], [ 'Main', pn.main ], [ 'Generator', [v.genBrand, v.genKw?v.genKw+' kW':''].filter(Boolean).join(' ') ], [ 'Date', new Date().toLocaleDateString() ]]
+      .forEach(function(r){ if(!r[1]) return; page.drawText(ascii(r[0]+':'),{x:M,y:y,size:9,font:fb}); page.drawText(clip(r[1],f,9,W-2*M-70),{x:M+70,y:y,size:9,font:f}); y-=13; });
+    y-=6;
+    var colW=(W-2*M)/2, Lc=sideList(pn,'L'), Rc=sideList(pn,'R'), n=Math.max(Lc.length,Rc.length), rowH=Math.min(26, Math.max(18,(y-M-40)/Math.max(n,1)));
+    page.drawRectangle({x:M,y:y-4,width:W-2*M,height:15,color:P.rgb(0.12,0.14,0.2)});
+    [[M+3,'CKT'],[M+30,'DESCRIPTION'],[M+colW-44,'BKR'],[M+colW+3,'CKT'],[M+colW+30,'DESCRIPTION'],[W-M-44,'BKR']].forEach(function(h){ page.drawText(h[1],{x:h[0],y:y,size:8,font:fb,color:P.rgb(1,1,1)}); });
+    y-=18;
+    var draw=function(c, x0){ if(!c) return; var inf=circuitInfo(c);
+      page.drawText(clip(c.ckt,fb,9,24),{x:x0+3,y:y,size:9,font:fb});
+      page.drawText(clip(c.label,f,9,colW-80),{x:x0+30,y:y,size:9,font:f});
+      page.drawText(ascii((c.amps?c.amps+'A':'')+(c.poles===2?' 2P':'')),{x:x0+colW-44,y:y,size:9,font:f});
+      if(inf) page.drawText(clip((inf.st==='shed'?'SHED - ':inf.st==='gas'?'GAS - ':'ON - ')+inf.calc,f,6.5,colW-80),{x:x0+30,y:y-8,size:6.5,font:f,color:inf.st==='shed'?amber:inf.st==='gas'?grey:green}); };
+    for(var i=0;i<n;i++){
+      if(y<M+30){ page=doc.addPage([W,H]); y=H-M; }
+      draw(Lc[i], M); draw(Rc[i], M+colW);
+      page.drawLine({start:{x:M,y:y-rowH+12},end:{x:W-M,y:y-rowH+12},thickness:0.5,color:line});
+      y-=rowH;
+    }
+    page.drawLine({start:{x:M+colW,y:H-M-100},end:{x:M+colW,y:y+12},thickness:0.5,color:line});
+    page.drawText('Written out from a photo of the panel directory by Walkthrough AI - check against the panel. ON = kept on by the generator, SHED = load management.',{x:M,y:M-10,size:7,font:f,color:grey});
+  });
+  doc.setTitle('Panel schedule - '+ascii(v.customer||'job'));
+  return await doc.save();
+}
+async function saveSchedulePdf(){
+  try{ saveBytes(await scheduleBytes(), ascii('Panel schedule - '+(job.v.customer||'job')).replace(/[\\/:*?"<>|]/g,'')+'.pdf'); }
+  catch(e){ setStatus('err','Couldn’t make the panel schedule: '+e.message,$('pkgStatus')); }
 }
 
 /* ---------- send to a hub form ---------- */
@@ -2282,6 +2387,7 @@ async function downloadPackage(){
     try{ var pd=await P.PDFDocument.load(await pickSheetBytes()); (await doc.copyPages(pd, pd.getPageIndices())).forEach(function(p){ doc.addPage(p); }); }catch(e){}
     for(var fi=0; fi<(pkg.formPdfs||[]).length; fi++){ try{ var fd=await P.PDFDocument.load(pkg.formPdfs[fi].bytes.slice(0), {ignoreEncryption:true}); (await doc.copyPages(fd, fd.getPageIndices())).forEach(function(p){ doc.addPage(p); }); }catch(e){} }
     for(var li=0; li<(pkg.lcPdf||[]).length; li++){ try{ var ld=await P.PDFDocument.load(pkg.lcPdf[li].bytes.slice(0)); (await doc.copyPages(ld, ld.getPageIndices())).forEach(function(p){ doc.addPage(p); }); }catch(e){} }
+    if((job.panels||[]).length){ try{ var sd=await P.PDFDocument.load(await scheduleBytes()); (await doc.copyPages(sd, sd.getPageIndices())).forEach(function(p){ doc.addPage(p); }); }catch(e){} }
     // append the riser drawing when the pack is on the hub
     try{ var rb=await riserBytes(); var rd=await P.PDFDocument.load(rb); var pages=await doc.copyPages(rd, rd.getPageIndices()); pages.forEach(function(p){ doc.addPage(p); }); }
     catch(e){ notePage('Riser drawing not attached: '+(job.layout?G.riserFile(job.layout, job.kwDrawing, job.grounding):'no layout')+' - '+(e&&e.message||'pack not on the hub yet')); }
