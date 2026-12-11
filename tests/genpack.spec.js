@@ -1348,30 +1348,95 @@ test('with the AI key, the AI picks the best frame of each shot the permit still
   expect(got).toEqual(['Meter / service', 'Panel schedule']);
 });
 
-test('panel schedule: the AI writes the directory out, the load calc shows where each load came from and what is shed, and a typed schedule PDF is made', async ({ page }) => {
+test('panel schedule: AC systems are shed air handler + condenser together, the load calc says where each load came from, and a typed PDF is made', async ({ page }) => {
   test.skip(test.info().project.name !== 'desktop', 'one run is enough');
   await page.addInitScript(() => { if (window.top !== window) return; try { localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); } catch (e) {} });
   const loads = [{ type: 'car', name: 'EV charger', va: 9600, volts: 240, qty: 1, from: 'schedule', ckt: '22,24' }, { type: 'htub', name: 'Hot tub', va: 6000, volts: 240, qty: 1, from: 'nameplate' }];
   const panels = [{ name: 'Main panel', main: '200A main breaker', circuits: [
-    { ckt: '1', label: 'Kitchen GFI', amps: 20, poles: 1 }, { ckt: '2', label: 'A/C condenser', amps: 40, poles: 2 },
-    { ckt: '3', label: 'Bedrooms', amps: 15, poles: 1 }, { ckt: '22,24', label: 'EV charger', amps: 50, poles: 2 }, { ckt: '5', label: 'SPARE' }] }];
+    { ckt: '1', label: 'Kitchen GFI', amps: 20, poles: 1 }, { ckt: '2,4', label: 'AC 1', amps: 40, poles: 2, sys: 1, role: 'condenser' },
+    { ckt: '3', label: 'Bedrooms', amps: 15, poles: 1 }, { ckt: '6,8', label: 'AH 1', amps: 60, poles: 2, sys: 1, role: 'air handler' },
+    { ckt: '10,12', label: 'AC upstairs', amps: 30, poles: 2, sys: 2, role: 'condenser' }, { ckt: '14,16', label: 'AH upstairs', amps: 40, poles: 2, sys: 2, role: 'air handler' },
+    { ckt: '22,24', label: 'EV charger', amps: 50, poles: 2 }, { ckt: '5', label: 'SPARE', amps: 20 }] }];
   await page.route(/api\.anthropic\.com\/v1\/messages/, r => r.fulfill({ status: 200, contentType: 'application/json',
     body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ fields: { sqft: 3600, ahu1: '5 ton / 10 kW', ahu2: '4 ton / 10 kW' }, loads, panels, flags: [] }) }] }) }));
   expect(await open(page, '/genpack/')).toEqual([]);
   await readExample(page);
-  expect(await page.evaluate(() => job.panels[0].circuits.length)).toBe(5);
+  await expect(page.locator('#schedBox')).toContainText('Panel schedule — Main panel');      // on the summary, before the calc runs
+  await expect(page.locator('#schedBox')).toContainText('200A main breaker');
   await page.evaluate(() => { job.v.managedLoads = ''; job.v.genKw = 26; job.src.genKw = 'typed'; renderSummary(); });
   await confirmJob(page);
   await expect(page.locator('#lcPdfOut button')).toHaveCount(2, { timeout: 40000 });
+  const keys = await page.evaluate(() => pkg.lc.mgdKeys);
+  expect(keys).toContain('ac:1');
   const t = page.locator('#lcOut table.lct');
-  await expect(t).toContainText('panel schedule · ckt 22,24');            // where the EV charger came from
+  await expect(t).toContainText('panel schedule · ckt 22,24');
   await expect(t).toContainText('nameplate');
-  await expect(t).toContainText('walk-through (calculator rating)');
   await expect(t).toContainText('9,600');
   await expect(t.locator('tr', { hasText: 'AC 1' })).toContainText('shed (load management)');
-  await expect(page.locator('#lcOut')).toContainText('Panel schedule — Main panel');
-  await expect(page.locator('#lcOut')).toContainText('200A main breaker');
+  await expect(t.locator('tr', { hasText: 'AC 1' })).toContainText('ckt 2,4 condenser, ckt 6,8 air handler');
+  // shedding AC 1 cuts its air handler AND its condenser; AC 2 follows its own system
+  const tags = await page.evaluate(() => job.panels[0].circuits.map(c => cktTag(c).t));
+  expect(tags[1]).toBe('AC 1 · condenser · shed');
+  expect(tags[3]).toBe('AC 1 · air handler · shed');
+  const ac2 = keys.indexOf('ac:2') >= 0 ? 'shed' : 'on';
+  expect(tags[4]).toBe('AC 2 · condenser · ' + ac2);
+  expect(tags[5]).toBe('AC 2 · air handler · ' + ac2);
   const pdf = await page.evaluate(async () => { const b = await scheduleBytes(); const d = await PDFLib.PDFDocument.load(b); return { pages: d.getPageCount(), size: b.length }; });
   expect(pdf.pages).toBe(1);
   expect(pdf.size).toBeGreaterThan(1500);
+});
+
+test('panel schedule cross-check: a circuit missing from the load calc, an unnamed big breaker, a gas clash, a sub-panel counted twice, and a problem panel are flagged and fixed in place', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await page.addInitScript(() => { if (window.top !== window) return; try { localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); } catch (e) {} });
+  const loads = [{ type: 'other', name: 'Sub panel', va: 12000, volts: 240, qty: 1, from: 'schedule', ckt: '30,32' }];
+  const panels = [{ name: 'Main panel', main: '200A main breaker', brand: 'Federal Pacific Stab-Lok', spaces: 30, circuits: [
+    { ckt: '1', label: 'Lights', amps: 15, poles: 1 }, { ckt: '2,4', label: 'Well pump', amps: 30, poles: 2 },
+    { ckt: '6,8', label: 'Shop', amps: 40, poles: 2 }, { ckt: '10,12', label: 'Dryer', amps: 30, poles: 2 },
+    { ckt: '30,32', label: 'Sub panel garage', amps: 100, poles: 2, feeds: true }, { ckt: '3', label: 'SPACE' }] }];
+  await page.route(/api\.anthropic\.com\/v1\/messages/, r => r.fulfill({ status: 200, contentType: 'application/json',
+    body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ fields: { sqft: 2400, ahu1: '3 ton / 8 kW', dryer: 'gas' }, loads, panels, flags: [] }) }] }) }));
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  await page.evaluate(() => { job.v.dryer = 'gas'; job.v.notOnSchedule = ''; renderSummary(); });
+  const box = page.locator('#schedBox');
+  await expect(box).toContainText('Well pump” 30A 2P (Well pump) isn’t in the load calc');
+  await expect(box).toContainText('“Shop” 40A 2P — a big circuit that isn’t in the load calc');
+  await expect(box).toContainText('says gas dryer, but ckt 10,12');
+  await expect(box).toContainText('“Sub panel” is a feed to another panel, but it was counted as a load too');
+  await expect(box).toContainText('Feeds another panel (not counted as a load): Sub panel garage (ckt 30,32)');
+  await expect(box).toContainText('open spaces of 30');
+  await expect(page.locator('#flagList')).toContainText('Panel schedule: 4 things to check');
+  await expect(page.locator('#flagList')).toContainText('Main panel:');                   // the Federal Pacific warning from the schedule's brand
+  // one tap fixes: add the well pump, remove the double-counted sub-panel
+  await box.locator('li', { hasText: 'Well pump' }).getByRole('button', { name: '＋ Add to load calc' }).click();
+  expect(await page.evaluate(() => job.loads.filter(L => L.type === 'well').length)).toBe(1);
+  await box.locator('li', { hasText: 'counted as a load too' }).getByRole('button', { name: 'Remove it' }).click();
+  expect(await page.evaluate(() => job.loads.some(L => /sub panel/i.test(L.name)))).toBe(false);
+  // say what "Shop" is: an other big load with its VA
+  await box.locator('li', { hasText: 'Shop' }).getByRole('button', { name: '✎ Say what it is' }).click();
+  const row = box.locator('table.sched tr', { has: page.locator('input[value="Shop"]') });
+  await row.locator('select[data-sf="link"]').selectOption('x');
+  await row.locator('input[data-sf="va"]').fill('7200'); await row.locator('input[data-sf="va"]').blur();
+  expect(await page.evaluate(() => job.loads.filter(L => L.name === 'Shop').map(L => [L.type, L.va, L.ckt])[0])).toEqual(['other', 7200, '6,8']);
+  // fix a misread breaker
+  await row.locator('input[data-sf="amps"]').fill('50'); await row.locator('input[data-sf="amps"]').blur();
+  expect(await page.evaluate(() => job.panels[0].circuits[2].amps)).toBe(50);
+  await box.getByRole('button', { name: '✓ Done' }).click();
+  await expect(box).not.toContainText('isn’t in the load calc');
+  await expect(box).toContainText('says gas dryer');                  // the tech still has to settle that one
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('aog_genpack_job_v1')).panels[0].circuits[2].amps)).toBe(50);   // saved with the job
+});
+
+test('panel schedule can be typed in by hand when there is no AI read', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await page.evaluate(() => { job.v.customer = 'Test'; renderSummary(); });
+  await page.locator('#schedBox').getByRole('button', { name: '＋ Type a panel schedule' }).click();
+  const r = page.locator('#schedBox table.sched tr').nth(1);
+  await r.locator('input[data-sf="label"]').fill('Water heater'); await r.locator('input[data-sf="label"]').blur();
+  await r.locator('select[data-sf="poles"]').selectOption('2');
+  await page.locator('#schedBox').getByRole('button', { name: '✓ Done' }).click();
+  await expect(page.locator('#schedBox')).toContainText('Water heater');
+  expect(await page.evaluate(() => cktLink(job.panels[0].circuits[0]).key)).toBe('type:wh');
 });
