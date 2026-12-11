@@ -1723,18 +1723,24 @@ test('cooking ratings and gas by the breaker: range 8,500 VA, oven 5,000 VA, coo
 test('pool: "yes" with no pool on the read schedules is flagged with where it came from; "pull the wire" is not a pool', async ({ page }) => {
   test.skip(test.info().project.name !== 'desktop', 'one run is enough');
   expect(await open(page, '/genpack/')).toEqual([]);
-  const heard = await page.evaluate(() => [G.parseScript('We will pool the wire through the attic.').v.hasPool || '', G.parseScript('There is a pool out back with a pool pump.').v.hasPool || '']);
-  expect(heard).toEqual(['', 'yes']);
+  const heard = await page.evaluate(() => [G.parseScript('We will pool the wire through the attic.').v.hasPool || '', G.parseScript('There is a pool out back with a pool pump.').v.hasPool || '',
+    G.parseScript('Generator spot: back of the house. AC units five feet. Pool equipment none. Property line twelve feet.').v.hasPool || '',
+    G.parseScript('Generator spot: back of the house. Pool equipment fifteen feet.').v.hasPool || '']);
+  expect(heard).toEqual(['', 'yes', '', '']);          // step 5 (Generator spot) is clearances only: "pool equipment none / fifteen feet" isn't a pool either way
   const r = await page.evaluate(() => {
     job.v = { hasPool: 'yes' }; job.src = { hasPool: 'ai' }; job.loads = [];
     job.panels = [{ name: 'Panel A', circuits: [{ ckt: '1', label: 'LIGHTS', poles: 1 }] }];
     const a = poolNotOnSchedule();
+    const lcOff = lcV().hasPool;                                   // the load calc leaves it out…
+    job.v.managedLoads = 'pool not backed up, both A/C units'; const mgd = lcV().managedLoads;
+    job.src.hasPool = 'typed'; const lcTyped = lcV().hasPool; job.src.hasPool = 'ai';   // …unless the tech set it by hand
     job.panels[0].circuits.push({ ckt: '2,4', label: 'POOL PANEL', poles: 2 }); const b = poolNotOnSchedule();
     job.panels = []; const c = poolNotOnSchedule();
-    return [a, b, c];
+    return [a, b, c, lcOff, mgd, lcTyped];
   });
+  expect(r[3]).toBe('no'); expect(r[4]).toBe('both A/C units'); expect(r[5]).toBe('yes');
   expect(r[0]).toContain('from the AI reading the pictures / survey');
-  expect(r[0]).toContain('set Pool to “no”');
+  expect(r[0]).toContain('leaves the pool panel out');
   expect(r[1]).toBe(''); expect(r[2]).toBe('');      // a pool breaker on the schedule, or no schedule read: no flag
 });
 

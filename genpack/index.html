@@ -1263,6 +1263,8 @@ function aiPrompt(){
   "panel = a panel with the dead front (inner cover) removed — wires and bus showing; breakers = door open, dead front on, only breaker handles and sizes showing (not panel); schedule = a panel schedule / breaker directory, meter = the electric meter or meter main, genspot = where the generator goes, "+
   "tank = an LP tank or its spot, gasmeter = the gas meter, poolpanel = a pool sub-panel or pool equipment pad, nameplate = an AC / air handler / big-load nameplate. "+
   "tankPlace: 'UG' when a picture shows a buried tank — only a round dome / lid sticks out of the lawn or a bed — 'AG' when the whole tank sits above ground; tankNew 'existing' if it's already there. "+
+  "The Generator spot part of the walk-through (to the house wall, nearest window / door, soffit vent, AC units, gas meter, pool equipment, property line, easement, waterfront, ground, flood zone) is GENERATOR CLEARANCES ONLY: "+
+  "use those words only for the distance fields — never for hasPool, loads, ahu or anything in the load calc. "+
   "hasPool: 'yes' if any picture shows a pool, spa, screened pool cage, pool equipment pad (pump, filter, heater) or a pool sub-panel, or the panel schedule has a pool breaker; "+
   "a pool drawn on the SURVEY counts only when it is existing — not an 'optional' / 'proposed' / 'future' pool area. "+
   "'no' only if the walk-through says there is none. poolFeed: 'meter main' or 'Panel A' if you can see where the pool panel is fed from. "+
@@ -1521,6 +1523,7 @@ function poolNotOnSchedule(){
   var v=job.v; if(v.hasPool!=='yes' || !(job.panels||[]).length) return '';
   var onSched=(job.panels||[]).some(function(pn){ return pn.circuits.some(function(c){ return cktLink(c).key==='pool' || /pool|\bspa\b/i.test(c.label||''); }); });
   if(onSched || (job.loads||[]).some(function(L){ return /^pool|^spa_/.test(L.type); })) return '';
+  if(job.src.hasPool!=='typed') return 'Pool is “yes” (from '+({heard:'the walk-through',ai:'the AI reading the pictures / survey',estimate:'the Estimate',lookup:'Property Lookup',schedule:'the panel schedule'}[job.src.hasPool]||'the summary')+'), but no pool breaker or pool panel is on the panel schedules, so the load calc leaves the pool panel out. If the pool is on this service, set Pool to “yes” on the summary yourself.';
   var from={heard:'the walk-through',ai:'the AI reading the pictures / survey',estimate:'the Estimate',typed:'you',lookup:'Property Lookup',schedule:'the panel schedule'}[job.src.hasPool]||'the summary';
   return 'Pool is “yes” (from '+from+'), but no pool breaker or pool panel is on the panel schedules — the load calc adds a whole pool panel (about 10.6 kVA with an electric pool heater). If there’s no pool on this service, set Pool to “no” on the summary; if there is, snap its panel or equipment.';
 }
@@ -2178,7 +2181,13 @@ function assumedAc(){
   (job.panels||[]).forEach(function(pn){ pn.circuits.forEach(function(c){ var m=/^ac:(\d)$/.exec(cktLink(c).key); if(m && isBlank(job.v['ahu'+m[1]])) n[m[1]]=1; }); });
   return Object.keys(n).map(Number).sort();
 }
-function lcV(){ var v=Object.assign({}, job.v); assumedAc().forEach(function(k){ v['ahu'+k]=AC_ASSUMED; }); return v; }
+function lcV(){ var v=Object.assign({}, job.v); assumedAc().forEach(function(k){ v['ahu'+k]=AC_ASSUMED; }); if(poolUnbacked()){ v.hasPool='no'; if(v.managedLoads) v.managedLoads=String(v.managedLoads).replace(/[^,.;]*\bpool\b[^,.;]*/ig,'').replace(/^[\s,;.]+|[\s,;.]+$/g,''); } return v; }
+/* POOL NEEDS EVIDENCE — once the panel schedules are read, the load calc adds a pool panel (about 10.6 kVA with an
+   electric heater) only when a schedule shows a pool breaker / pool panel, pool loads were read, or the tech set
+   Pool to "yes" by hand. A picture, the survey (a PROPOSED pool) or a passing word isn't enough on its own. */
+function poolOnSchedule(){ return (job.panels||[]).some(function(pn){ return pn.circuits.some(function(c){ return cktLink(c).key==='pool' || /pool|\bspa\b/i.test(c.label||''); }); }) ||
+  (job.loads||[]).some(function(L){ return /^pool|^spa_/.test(L.type); }); }
+function poolUnbacked(){ return job.v.hasPool==='yes' && (job.panels||[]).length>0 && job.src.hasPool!=='typed' && !poolOnSchedule(); }
 function acSystems(){ var n=[]; for(var i=1;i<=4;i++) if(!isBlank(job.v['ahu'+i])) n.push(i); return n; }
 var HVAC_RE=/\b(a\/?c|ac|cond(?:enser)?|air ?cond\w*|air ?handler|a\/?h|ahu|hvac|heat ?pump|heat ?strips?|strip ?heat|electric heat|furnace|fan ?coil|blower|compressor)\b/i;
 var KEY_WORDS=[[/air ?compressor/i,'x'],[/mini ?split/i,'x'],[/mini ?fridge/i,'type:mini'],[/compactor/i,'type:comp'],
@@ -2295,7 +2304,7 @@ function lcRows(){
     var gas=!m && /\sgas$/i.test(String(x)); if(gas) nm=String(x).replace(/\s+gas$/i,'');
     var k=/water/i.test(nm)?'type:wh':/dry/i.test(nm)?'type:dryer':'type:range', on=cktsOf(k);
     rows.push({ load:nm, src:(said?'walk-through (calculator rating)':'standard house load')+(on?' · '+on:''), va:m?m[2]:'', st:keyStatus(k, gas) }); });
-  if(v.hasPool==='yes' && !(job.loads||[]).some(function(L){ return /^pool|^spa_/.test(L.type); })) rows.push({ load:'Pool equipment', src:'walk-through', va:'', st:keyStatus('pool') });
+  if(lcV().hasPool==='yes' && !(job.loads||[]).some(function(L){ return /^pool|^spa_/.test(L.type); })) rows.push({ load:'Pool equipment', src:'walk-through', va:'', st:keyStatus('pool') });
   return rows;
 }
 var ST_HTML={on:'<span style="color:#10B981">● always on</span>', shed:'<span style="color:#F59E0B">◐ shed (load management)</span>', gas:'<span style="color:var(--text2)">gas</span>', '':''};

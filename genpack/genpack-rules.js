@@ -292,7 +292,9 @@
     if ((r = m(/\bwater heater\s+(electric|gas|tankless)/))) put('waterHeater', r[1]);
     put('notOnSchedule', grab(/\bnot on the schedule[:,]?\s+(.+?)\./));
     put('managedLoads', grab(/\bmanaged loads[:,]?\s+(.+?)\./));
-    if (/\bpool\b/.test(t) && /\bpool (panel|equipment|pump|heater)\b/.test(t)) put('hasPool', 'yes');
+    // (the Generator spot's "pool equipment fifteen feet" is a clearance, not a pool — see below)
+    var tNoClear = t.replace(/\bpool equipment\b[:,]?\s*(?:is\s+|at\s+|about\s+)?(?:none|no|n\/?a|nothing|not (?:there|applicable)|[\w.-]+\s+(?:feet|foot|ft|inches|inch|in)\b(?:\s+away)?)/g, ' ');
+    if (/\bpool\b/.test(tNoClear) && /\bpool (panel|equipment|pump|heater)\b/.test(tNoClear)) put('hasPool', 'yes');
 
     if ((r = m(/\bswitch space\s*(\d+)\s*inch(?:es)? wide,?\s*(\d+)\s*inch(?:es)? tall,?\s*(left|right) of the meter/))) {
       put('swWidth', +r[1]); put('swHeight', +r[2]); put('swSide', r[3]);
@@ -411,11 +413,14 @@
     if ((r = m(/\b(\d+(?:\.\d+)?)\s*(?:feet|foot|ft)\s+(?:away )?from (?:the |a )?door/))) fill('doorFt', +r[1]);
     if (/\b(?:no |don'?t see (?:a |any )?|doesn'?t have (?:a )?|there'?s no |there is no )pool\b/.test(t)) fill('hasPool', 'no');
     // "pool" heard as a thing, not "pull" misheard ("pool the wire", "pool a permit") or a carpool
-    var poolSaid = /\bpool\b(?!\s+(?:the|a|it|wire|wires|permit|in|out|up|through|back)\b)/.test(t.replace(/\bcar ?pool\b/g, ''));
+    // Step 5 of the script (Generator spot) is CLEARANCES ONLY (Brandon / Eric, 2026-12-11): "pool equipment fifteen
+    // feet", "AC units five feet", "gas meter none" are distances from the generator — never a pool or a load.
+    var tPool = t.replace(/\bcar ?pool\b/g, '').replace(/\bpool equipment\b[:,]?\s*(?:is\s+|at\s+|about\s+)?(?:none|no|n\/?a|nothing|not (?:there|applicable)|[\w.-]+\s+(?:feet|foot|ft|inches|inch|in)\b(?:\s+away)?)/g, ' ');
+    var poolSaid = /\bpool\b(?!\s+(?:the|a|it|wire|wires|permit|in|out|up|through|back)\b)/.test(tPool);
     if (poolSaid && v.hasPool !== 'no') {
       fill('hasPool', 'yes');
       if (/(?:not|n't|won't) (?:be )?back(?:ing)? ?up (?:the )?pool|pool (?:is |will be )?not (?:being )?backed/.test(t)) fill('managedLoads', 'pool not backed up');
-      var ps = (t.match(/[^.]*\bpool\b[^.]*/g) || []).join(' ');
+      var ps = (tPool.match(/[^.]*\bpool\b[^.]*/g) || []).join(' ');
       if (/meter[- ]?main|\bmeter\b/.test(ps)) fill('poolFeed', 'meter main'); else if (/\bpanel a\b|from (?:the )?(?:main )?panel|out of (?:the )?panel/.test(ps)) fill('poolFeed', 'Panel A');
     }
     if (v.fuel === 'ng' && !v.tankGal) { /* no tank on NG */ }
