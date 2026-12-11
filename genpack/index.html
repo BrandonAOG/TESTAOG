@@ -307,6 +307,7 @@ details.settings summary::before{content:'⚙ ';color:var(--accent)}
     <div id="pkgStatus"></div>
   </div>
 
+  <div id="missBox" class="btnrow" style="display:none;justify-content:center;margin:14px 0 0"></div>
   <div class="foot-note">Walkthrough AI · Always On Generators · the estimator confirms every package · not a substitute for a field verification</div>
 </div>
 
@@ -841,6 +842,8 @@ async function readJob(){
       $('readBtn').disabled=true; setStatus('busy','Reading the survey, panel schedules and nameplates…');
       try{ await aiRead(text); setStatus(null); }
       catch(err){ setStatus('err','AI read failed ('+(err&&err.message||'network')+'). The summary below is from the narration only.'); }
+      // second look: anything the summary needs that is still blank gets one focused pass over the transcript
+      if(text){ try{ await aiDoubleCheck(text); }catch(e){} }
       $('readBtn').disabled=false;
     }
   } else if (!key && (photos.length || survey)) { setStatus('err',(photos.length?photos.length+' picture'+(photos.length>1?'s':''):'')+(photos.length&&survey?' and ':'')+(survey?'the survey':'')+(photos.length+(survey?1:0)>1?' weren’t':' wasn’t')+' read — reading pictures and documents needs the AI key (⚙ AI setup at the top). The summary below is from '+[text?'the narration':'', job.est?'the Estimate':''].filter(Boolean).join(' and ')+(text||job.est?'':'nothing yet')+'.'); $('setBlock').open=true; }
@@ -860,6 +863,8 @@ function aiPrompt(){
   "and often photos or screenshots of paperwork — the company's handwritten or printed estimate / intake sheet (customer, address, HOA, sq ft, flood zone, parcel / municipality, generator brand and kW, "+
   "placement, electric run feet and type, wire AL/CU, number of panels and transfer switches, switch type and amps, grounding update, load shed and circuits, pad / stand height, fuel, tank size, gas appliances, fuel run feet), "+
   "the hub's Property Lookup screen (parcel, jurisdiction / city or county, zoning, flood zone, lot lines, sq ft), and contracts. Read every one of them.\n"+
+  "The transcript is phone speech-to-text: words get run together or misheard (\"metermain\" = meter main, \"uber ground\" = Ufer, \"holly\" = poly). "+
+  "Read it for what the estimator MEANT, and fill every field it answers even when the parser missed it (\"Already heard\" shows what the parser got).\n"+
   "Return STRICT JSON only: {\"fields\":{key:value}, \"loads\":[load], \"flags\":[string]}.\n"+
   "loads = every load you can read off a panel schedule, breaker label or nameplate, for the hub's NEC load calc: "+
   "{\"type\": one of "+G.LOAD_TYPES.join(' | ')+", \"name\": short label as written, \"va\": nameplate VA (or volts x amps; breaker size x volts x 0.8 only if nothing better — say so in flags), "+
@@ -919,12 +924,41 @@ async function aiReadWith(text, model){
   (data.flags||[]).forEach(function(s){ if(typeof s==='string') job.aiFlags.push(s); });
   job.loads=(Array.isArray(data.loads)?data.loads:[]).filter(function(L){ return L && G.LOAD_TYPES.indexOf(L.type)>=0; });
 }
+/* DOUBLE CHECK — after the full read, every required field that is still blank gets one short, focused question:
+   "the transcript says this somewhere? quote it." A filled answer must come with the words it came from, and
+   the quote must really be in the transcript (so it can't be made up); it's shown on the summary as a flag. */
+async function aiDoubleCheck(text){
+  var blank=G.REQUIRED.filter(function(k){ return isBlank(job.v[k]); }); if(!blank.length || !getKey()) return;
+  var known={}; G.FIELDS.forEach(function(f){ known[f.key]=f; });
+  var ask=blank.map(function(k){ var f=known[k]; return '- '+k+' ('+f.label+')'+(f.options?': one of '+f.options.filter(Boolean).join(' | '):(f.type==='num'?': number':'')); }).join('\n');
+  var prompt='Below is a standby-generator site walk-through written out by phone speech-to-text (words can be run together or misheard, e.g. "metermain" = meter main). '+
+    'These fields are still blank. For each one the estimator actually answered, give the value AND the exact words from the transcript it came from. '+
+    'Skip any field the transcript does not answer — never guess.\n'+ask+'\n\nTranscript:\n'+text+
+    '\n\nReturn STRICT JSON only: {"fields":{key:{"value":...,"quote":"exact words"}}}';
+  var r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
+    headers:{'content-type':'application/json','x-api-key':getKey(),'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+    body:JSON.stringify({model:getModel(),max_tokens:800,messages:[{role:'user',content:prompt}]})});
+  var j=await r.json().catch(function(){return null;}); if(!r.ok) return;
+  var data=parseJSON((j&&j.content||[]).map(function(c){return c.text||'';}).join('')); if(!data||!data.fields) return;
+  var flat=function(x){ return String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim(); }, said=flat(text);
+  Object.keys(data.fields).forEach(function(k){
+    var f=known[k], a=data.fields[k]; if(!f || !a || blank.indexOf(k)<0 || !isBlank(job.v[k])) return;
+    var val=a.value, q=String(a.quote||''); if(val==null||val==='') return;
+    if(!q || said.indexOf(flat(q))<0) return;                      // no real quote → not used
+    if(f.options){ val=optOf(f,val); if(val==null) return; }
+    job.v[k]= f.type==='num' ? (parseFloat(val)||val) : val; job.src[k]='ai';
+    job.aiFlags.push('Double-checked: '+f.label+' = “'+job.v[k]+'” from “'+q.slice(0,80)+'”.');
+  });
+}
 /* The AI sometimes answers a pick-list field in words ("Natural gas", "Propane", "Yes", "Meter Main")
    instead of the option's code. Match it to the option instead of dropping it. */
 var OPT_WORDS={ ng:/^(ng|natural ?gas|nat ?gas|gas|natural)$/, lp:/^(lp|lpg|propane|liquid propane|lp gas)$/, yes:/^(yes|y|true)$/, no:/^(no|n|false|none)$/ };
 function optOf(f, val){
   var s=String(val).trim().toLowerCase(), opts=f.options.filter(Boolean);
   var hit=opts.filter(function(o){ return String(o).toLowerCase()===s; })[0]; if(hit!=null) return hit;
+  // spacing / punctuation don't matter: "metermain", "Meter-Main" → "meter main"; "meter+disconnect" → "meter + disconnect"
+  var flat=function(x){ return String(x).toLowerCase().replace(/[^a-z0-9]/g,''); };
+  hit=opts.filter(function(o){ return flat(o)===flat(s); })[0]; if(hit!=null) return hit;
   hit=opts.filter(function(o){ var re=OPT_WORDS[String(o).toLowerCase()]; return re && re.test(s); })[0]; if(hit!=null) return hit;
   hit=opts.filter(function(o){ o=String(o).toLowerCase(); return o.length>2 && (s.indexOf(o)===0 || o.indexOf(s)===0); }); return hit.length===1?hit[0]:null;
 }
@@ -963,6 +997,7 @@ function renderSummary(){
   $('fieldGroups').querySelectorAll('[data-k]').forEach(function(el){
     el.addEventListener('change', function(){
       var k=el.dataset.k, f=G.FIELDS.filter(function(x){return x.key===k;})[0], val=el.value.trim();
+      noteMiss(k, f, val);
       if(val===''){ delete job.v[k]; delete job.src[k]; } else { job.v[k]= f.type==='num' && isFinite(+val) ? +val : val; job.src[k]='typed'; }
       job.confirmed=false; $('packageCard').style.display='none'; saveJob();
       var row=el.closest('.frow'), b=row.querySelector('.src'), req=G.REQUIRED.indexOf(k)>=0;
@@ -999,6 +1034,67 @@ function summaryFlags(){
   if(!isBlank(v.floodZone) && v.floodZone!=='no' && isBlank(v.gradeElev)) out.push({cls:'',t:'Flood zone with no grade elevation at the generator spot — needed for the stand height.'});
   if(isBlank(v.windowFt) && isBlank(v.doorFt)) out.push({cls:'',t:'Distances from the generator to windows and doors weren’t heard — tape them.'});
   return out;
+}
+/* ---------- MISSES LOG ----------
+   When a tech fixes a field the walk-through read (or left blank), that's a miss: the field, what it had, what the
+   tech set, and the sentences of the transcript that talk about it. Kept on this phone; "📤 Send AI misses" opens
+   the phone's share menu (Messages, Mail…) with them as a text file, so they reach the office to fix the reader. */
+var MISS_KEY='aog_genpack_misses';
+var MISS_WORDS={ meterType:['main','disconnect','all in one','combo','meter can','meter base'], swLoc:['switch','transfer','ats'], swAmps:['switch','amp'], swCount:['switch'], svcAmps:['service','amp'],
+  fuel:['gas','propane','lp','natural','fuel'], genKw:['kw','kilowatt','generator'], genBrand:['generac','kohler','generator'], runFt:['feet','foot','run','wire'],
+  runType:['attic','underground','ground','run'], grounding:['ground','ufer','rod'], tankGal:['gallon','tank'], tankNew:['tank','existing','new'], tankPlace:['tank','buried','ground'],
+  gasPolyFt:['poly','feet','gas'], hasPool:['pool','spa'], panelLoc:['panel','inside','outside','garage'], panelBrand:['panel'], customer:['customer','name'],
+  address:['address'], jurisdiction:['jurisdiction','city','county'], propLineFt:['property','lot','line'], windowFt:['window'], doorFt:['door'] };
+function missesLoad(){ try{ var a=JSON.parse(localStorage.getItem(MISS_KEY)||'[]'); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
+function missesSave(a){ try{ localStorage.setItem(MISS_KEY, JSON.stringify(a.slice(-200))); }catch(e){} renderMissBox(); }
+function missSnippet(k, f, val){
+  var text=$('transcript').value||''; if(!text.trim()) return '';
+  var sents=text.split(/(?<=[.?!])\s+|\n+/).map(function(x){ return x.trim(); }).filter(Boolean);
+  var words=(MISS_WORDS[k]||[]).concat(String(f.label).toLowerCase().split(/[^a-z]+/).filter(function(w){ return w.length>3 && !/^(with|from|that|this|said)$/.test(w); }))
+    .concat(String(val).toLowerCase().split(/[^a-z0-9]+/).filter(function(w){ return w.length>2; }));
+  var main=MISS_WORDS[k]||[];
+  var scored=sents.map(function(t,i){ var low=t.toLowerCase(), n=0; words.forEach(function(w){ if(low.indexOf(w)>=0) n+=(main.indexOf(w)>=0?2:1); }); return { i:i, t:t, n:n }; }).filter(function(x){ return x.n>0; });
+  scored.sort(function(a,b){ return b.n-a.n || a.i-b.i; });
+  return scored.slice(0,4).sort(function(a,b){ return a.i-b.i; }).map(function(x){ return x.t.length>300?x.t.slice(0,300)+'…':x.t; }).join(' … ');
+}
+function noteMiss(k, f, val){
+  var was=job.v[k], src=job.src[k]||'';
+  if(src==='typed' || !($('transcript').value||'').trim()) return;              // the tech's own edit, or nothing was said
+  if(String(was==null?'':was).trim().toLowerCase()===String(val).trim().toLowerCase()) return;
+  var a=missesLoad();
+  a.push({ ts:Date.now(), field:f.label, key:k, was:(was==null||was==='')?'':String(was), from:src||'blank', now:val, said:missSnippet(k,f,val),
+    job:[job.v.customer, job.v.address].filter(Boolean).join(' · '), transcript:String($('transcript').value||'').slice(0,6000) });
+  missesSave(a);
+}
+function renderMissBox(){
+  var box=$('missBox'); if(!box) return; var n=missesLoad().filter(function(m){ return !m.sent; }).length;
+  box.style.display=n?'':'none';
+  box.innerHTML=n?'<button type="button" class="btn secondary small" onclick="sendMisses()">📤 Send AI misses ('+n+')</button>':'';
+}
+function missesText(list){
+  var src={heard:'heard',ai:'AI read',rule:'rule',blank:'blank',estimate:'Estimate',lookup:'Property Lookup',gps:'GPS'};
+  return 'Walkthrough AI misses — '+new Date().toLocaleString()+'\n'+(function(){ var f=list.filter(function(m){ return m.kind==='form'; }).length, t=list.length-f;
+      return [t?t+' fix'+(t>1?'es':'')+' the techs made on the summary':'', f?f+' thing'+(f>1?'s':'')+' it couldn’t put on a form':''].filter(Boolean).join(' · '); })()+'\n\n'+
+    list.map(function(m,i){ if(m.kind==='form') return (i+1)+'. '+m.form+' form — couldn’t find the box for: '+m.field+' (wanted to put “'+m.now+'”)\n'+
+        '   How it looked for it: '+m.op+'\n   '+(m.job||'')+' · '+new Date(m.ts).toLocaleDateString();
+      return (i+1)+'. '+m.field+' ['+m.key+'] — had: '+(m.was?'“'+m.was+'” ('+(src[m.from]||m.from)+')':'(blank)')+' → set to: “'+m.now+'”\n'+
+      '   Transcript said: '+(m.said?'“'+m.said+'”':'(nothing about it found)')+'\n'+
+      '   '+(m.job||'')+' · '+new Date(m.ts).toLocaleDateString(); }).join('\n\n')+'\n'+
+    (function(){ var seen={}, out=''; list.forEach(function(m){ if(!m.transcript || seen[m.transcript]) return; seen[m.transcript]=1;
+      out+='\n---------- Full walk-through: '+(m.job||'job')+' ----------\n'+m.transcript+'\n'; }); return out; })();
+}
+// a form filled in a hidden frame (Fill all / Package PDF) adds its misses from there: refresh the count
+window.addEventListener('storage', function(e){ if(e.key===MISS_KEY) renderMissBox(); });
+async function sendMisses(){
+  var all=missesLoad(), list=all.filter(function(m){ return !m.sent; }); if(!list.length) return;
+  var name='Walkthrough AI misses '+new Date().toISOString().slice(0,10)+'.txt', txt=missesText(list), file=null, shared=false;
+  try{ file=new File([txt], name, { type:'text/plain' }); }catch(e){}
+  try{
+    if(file && navigator.canShare && navigator.canShare({ files:[file] })){ await navigator.share({ files:[file], title:'Walkthrough AI misses' }); shared=true; }
+    else if(navigator.share){ await navigator.share({ title:'Walkthrough AI misses', text:txt }); shared=true; }
+    else { var a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([txt],{type:'text/plain'})); a.download=name; document.body.appendChild(a); a.click(); a.remove(); shared=true; }
+  }catch(e){ if(e && e.name==='AbortError') return; }                            // closed the share menu: keep them for next time
+  if(shared){ var ids={}; list.forEach(function(m){ ids[m.ts+'|'+m.key]=1; }); all.forEach(function(m){ if(ids[m.ts+'|'+m.key]) m.sent=Date.now(); }); missesSave(all); }
 }
 function renderFlags(){ $('flagList').innerHTML = summaryFlags().map(function(f){ return '<li class="'+f.cls+'">'+esc(f.t)+'</li>'; }).join(''); }
 
@@ -1904,6 +2000,7 @@ var sheetReady = fetch('genpack-sheet.json').then(function(r){ if(!r.ok) throw n
   .then(function(sh){ G.useSheet(sh); var m=sh.meta||{}; $('sheetGate').innerHTML='Built from Eric\'s template sheet (<b>'+esc(m.source||'sheet')+'</b>, converted '+esc(m.built||'')+'). Only lines marked Current go on the pick list; only signed-off code checks run. <b>Check</b> = count or confirm by hand.'; return true; })
   .catch(function(e){ setStatus('err','Couldn’t load the Walkthrough AI template sheet ('+e.message+'). Reload with a connection once so it’s kept offline.'); return false; });
 sheetReady.then(loadJob);
+renderMissBox();
 </script>
 <script src="../aog-footer.js"></script>
 </body>

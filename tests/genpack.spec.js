@@ -265,6 +265,13 @@ test.describe('rules (no browser)', () => {
     expect(par).toContain('AL Wire|250 AL=96');              // 2 sets
   });
 
+  test('meter main heard however speech-to-text writes it', () => {
+    const G = rules();
+    for (const t of ['It is a metermain.', 'Meter-Main 200 amp', 'the meter mains on the left', 'Meter/main on the garage wall', 'the Meter Maine', 'a meter can with a main breaker'])
+      expect(G.parseScript(t).v.meterType, t).toBe('meter main');
+    expect(G.parseScript('a meter and a disconnect').v.meterType).toBe('meter + disconnect');
+  });
+
   test('riser layouts rank against what was heard; file names match the packs', () => {
     const G = rules(); const idx = JSON.parse(read('risers/index.json'));
     expect(idx.count).toBe(1326);
@@ -618,7 +625,8 @@ test('AI read: a retired saved model is swapped for the current default and the 
   await page.fill('#transcript', EXAMPLE);
   await page.click('#readBtn');
   await expect(page.locator('[data-k="sqft"]')).toHaveValue('3700');
-  expect(models).toEqual(['claude-sonnet-4-5', 'claude-sonnet-5-5']);
+  expect(models.slice(0, 2)).toEqual(['claude-sonnet-4-5', 'claude-sonnet-5-5']);   // (then the double check, on the new model)
+  expect(models.slice(2).every(m => m === 'claude-sonnet-5-5')).toBe(true);
   expect(await page.evaluate(() => localStorage.getItem('aog_anthropic_model'))).toBe('claude-sonnet-5-5');
   await expect(page.locator('#flagList')).toContainText('switched to claude-sonnet-5-5');
 });
@@ -1087,4 +1095,68 @@ test('a tool opened from Walkthrough AI has a ✕ Walkthrough AI button that goe
   // the same form opened from the hub has no button
   await page.goto('/site-visit/'); await page.waitForTimeout(500);
   await expect(page.locator('#aog-wt-back')).toHaveCount(0);
+});
+
+test('AI double check: a required field still blank after the read gets a focused second look — only with a real quote', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await page.addInitScript(() => { if (window.top !== window) return; try { localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); localStorage.removeItem('aog_genpack_job_v1'); } catch (e) {} });
+  const asks = [];
+  await page.route(/api\.anthropic\.com\/v1\/messages/, async r => {
+    const body = JSON.parse(r.request().postData()), txt = JSON.stringify(body.messages);
+    asks.push(/still blank/.test(txt) ? 'check' : 'read');
+    const out = /still blank/.test(txt)
+      ? { fields: { meterType: { value: 'Metermain', quote: 'the meter has the main breaker built right in' }, runFt: { value: 80, quote: 'eighty feet of wire' } } }
+      : { fields: {}, flags: [] };
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(out) }] }) });
+  });
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await page.fill('#transcript', 'Address 1234 Example Lane, Naples. Customer Smith. Generac 22 kW. The meter has the main breaker built right in.');
+  await page.click('#readBtn');
+  await expect(page.locator('[data-k="meterType"]')).toHaveValue('meter main');      // "Metermain" from the second look, with its quote
+  expect(asks).toEqual(['read', 'check']);
+  await expect(page.locator('[data-k="runFt"]')).toHaveValue('');                   // its "quote" isn't in the transcript → not used
+  await expect(page.locator('#flagList')).toContainText('Double-checked: Meter type');
+});
+
+test('misses log: a field the tech fixes is saved with what the transcript said, and 📤 Send AI misses shares it as a text file', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await page.addInitScript(() => { if (window.top !== window) return; try { localStorage.removeItem('aog_genpack_misses'); } catch (e) {} });
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  await expect(page.locator('#missBox')).toBeHidden();
+  await page.fill('#transcript', (await page.inputValue('#transcript')) + ' The meter is the all in one kind on the left wall.');
+  await page.selectOption('[data-k="meterType"]', 'meter main');                // blank → fixed by the tech: a miss
+  await page.selectOption('[data-k="meterType"]', 'standard meter');            // the tech's own second edit: not another miss
+  const m = await page.evaluate(() => JSON.parse(localStorage.getItem('aog_genpack_misses')));
+  expect(m.length).toBe(1);
+  expect(m[0]).toMatchObject({ key: 'meterType', was: '', from: 'blank', now: 'meter main' });
+  expect(m[0].said).toContain('The meter is the all in one kind on the left wall.');
+  await expect(page.locator('#missBox')).toContainText('📤 Send AI misses (1)');
+  // the share menu gets a text file; once shared they're marked sent and the button goes away
+  await page.evaluate(() => { window.__shared = null; navigator.canShare = () => true; navigator.share = async (d) => { window.__shared = { name: d.files[0].name, text: await d.files[0].text() }; }; });
+  await page.click('text=📤 Send AI misses');
+  await expect(page.locator('#missBox')).toBeHidden();
+  const sh = await page.evaluate(() => window.__shared);
+  expect(sh.name).toMatch(/^Walkthrough AI misses \d{4}-\d\d-\d\d\.txt$/);
+  expect(sh.text).toContain('Meter type [meterType] — had: (blank) → set to: “meter main”');
+  expect(sh.text).toContain('The meter is the all in one kind on the left wall.');
+  expect(sh.text).toContain('---------- Full walk-through:');   // the whole transcript, once per job
+});
+
+test('misses log: anything it could not put on a form is logged too, once', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await page.evaluate(() => localStorage.removeItem('aog_genpack_misses'));
+  const fill = () => page.evaluate(() => localStorage.setItem('aog_genpack_fill', JSON.stringify({ target: 'site-visit', ts: Date.now(), job: 'Smith · 1 Test Ln',
+    ops: [{ scope: 'Homeowner', nth: 0, val: 'Smith', label: 'Homeowner name' }, { scope: 'A box that is not on this form', nth: 0, val: '42', label: 'Made-up box' }] })));
+  await fill(); await page.goto('/site-visit/'); await page.waitForTimeout(1500);
+  await fill(); await page.goto('/site-visit/'); await page.waitForTimeout(1500);       // the same fill again: not logged twice
+  const m = await page.evaluate(() => JSON.parse(localStorage.getItem('aog_genpack_misses') || '[]'));
+  expect(m.length).toBe(1);
+  expect(m[0]).toMatchObject({ kind: 'form', form: 'Site Visit', field: 'Made-up box', now: '42', job: 'Smith · 1 Test Ln' });
+  await page.goto('/genpack/'); await page.waitForTimeout(800);
+  await expect(page.locator('#missBox')).toContainText('📤 Send AI misses (1)');
+  const txt = await page.evaluate(() => missesText(missesLoad()));
+  expect(txt).toContain('Site Visit form — couldn’t find the box for: Made-up box (wanted to put “42”)');
+  expect(txt).toContain('1 thing it couldn’t put on a form');
 });

@@ -210,6 +210,25 @@
   }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 
+  /* Anything Walkthrough AI couldn't put on this form also goes in its "misses" log (📤 Send AI misses), so the
+     office sees which boxes it couldn't find. Once per form, field and job. */
+  var FORM_TITLE = { 'site-visit': 'Site Visit', 'pre-checklist': 'Pre-Install Checklist', 'gas-install': 'Gas Installation', 'elect-install': 'Electrical Installation', 'load-calcs': 'Load Calc' };
+  function logMissed(job, missed) {
+    if (!missed || !missed.length) return;
+    try {
+      var KEYM = 'aog_genpack_misses', a = JSON.parse(localStorage.getItem(KEYM) || '[]'), form = FORM_TITLE[pageName()] || pageName(), have = {};
+      if (!Array.isArray(a)) a = [];
+      a.forEach(function (m) { if (m.kind === 'form' && !m.sent) have[m.form + '|' + m.field + '|' + m.job] = 1; });
+      missed.forEach(function (op) {
+        var field = describe(op), k = form + '|' + field + '|' + (job || '');
+        if (have[k]) return; have[k] = 1;
+        var val = op.val != null ? op.val : op.opt != null ? op.opt : (op.before || op.after) ? '✓ ' + (op.before || op.after) : op.check === false ? 'unticked' : '✓';
+        a.push({ ts: Date.now(), kind: 'form', form: form, field: field, now: String(val), job: job || '', op: JSON.stringify(op).slice(0, 300) });
+      });
+      localStorage.setItem(KEYM, JSON.stringify(a.slice(-200)));
+    } catch (e) {}
+  }
+
   function pageName() {
     var p = location.pathname.replace(/\/index\.html$/, '/').replace(/\/+$/, '');
     return p.slice(p.lastIndexOf('/') + 1);
@@ -251,6 +270,7 @@
     });
     document.querySelectorAll('textarea').forEach(function (ta) { fire(ta, 'input'); });
     banner(data.job, missed);
+    logMissed(data.job, missed);
     global.__genpackFilled = { missed: missed.length, ops: (data.ops || []).length };
   }
 

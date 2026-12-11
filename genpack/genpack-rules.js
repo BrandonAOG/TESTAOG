@@ -233,7 +233,10 @@
     if ((r = m(/\bload management[:,]?\s*(none|no|(\d+)\s*modules?)/))) put('lmModules', r[2] ? +r[2] : 0);
 
     if ((r = m(/\bservice[:,]?\s*(\d{3})\s*(?:amp|a)\b/))) put('svcAmps', r[1]);
-    if ((r = m(/\b(meter main|meter[- ]main|meter (?:and|\+|plus) (?:a )?disconnect|standard meter)\b/))) put('meterType', /main/.test(r[1]) ? 'meter main' : /disconnect/.test(r[1]) ? 'meter + disconnect' : 'standard meter');
+    // "meter main" however speech-to-text writes it: metermain, meter-main, meter/main, meter mains, Meter Maine,
+    // or said the long way: a meter (can) with a main (breaker) in it
+    if ((r = m(/\b(meter[- \/]?main(?:e|s)?|meter (?:can |base |socket )?(?:with|that has) (?:a |the )?main(?: breaker| disconnect)?|meter (?:and|\+|plus) (?:a )?disconnect|standard meter)\b/)))
+      put('meterType', /main/.test(r[1]) ? 'meter main' : /disconnect/.test(r[1]) ? 'meter + disconnect' : 'standard meter');
     var pb = grab(/\bpanel[:,]?\s+([a-z][a-z .&-]*?),\s*(?:inside|outside)/);
     if (pb) put('panelBrand', pb);
     put('panelIssues', grab(/\bpanel (?:issues|problems)[:,]?\s+(.+?)\./));
