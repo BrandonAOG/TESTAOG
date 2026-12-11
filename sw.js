@@ -82,6 +82,7 @@ var CHANGELOG = [
   '🗺️ DRAFT SITE PLAN (Walkthrough AI) — opens the survey in the Site Annotator and asks you to tap the generator, switch, meter and gas meter or tank; it drops the equipment pictures, labels, poly run, the generator and LPG tank callout boxes and the address title.',
   '📄 ESTIMATE — the PDF✎ from an Android phone came out in the phone layout and cut off after the Fuel Tank section with a blank page 2. It now prints the full sheet on one page like a computer does.',
   '🗺️ PROPERTY LOOKUP — the Juris badge names who has jurisdiction: "City of Naples", "Village of Estero", "Town of Fort Myers Beach", or the county (e.g. "Collier County") on unincorporated land instead of "Unincorporated".',
+  '🔔 The update window now scrolls when the list is long.',
 ]
 //
 // ============================================================
