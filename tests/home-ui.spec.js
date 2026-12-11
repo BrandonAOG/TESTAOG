@@ -50,3 +50,25 @@ test("the 'Select a Category' label is hidden (density pass)", () => {
   const s = read('index.html');
   expect(s).toMatch(/\.forms-section-label\s*\{\s*display:\s*none/);
 });
+
+test('the update window fits the screen with a long list of changes, and the list scrolls', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 664 });   // an iPhone with Safari's bars showing
+  await page.goto('/'); await page.waitForTimeout(500);
+  await page.evaluate(() => {
+    const list = document.getElementById('update-toast-changelog'); list.innerHTML = '';
+    for (let i = 0; i < 12; i++) { const li = document.createElement('li'); li.textContent = 'A long change line number ' + i + ' — ' + 'words '.repeat(40); list.appendChild(li); }
+    document.getElementById('update-toast').classList.add('visible');
+  });
+  await page.waitForTimeout(700);   // after the slide-in
+  const r = await page.evaluate(() => {
+    const t = document.getElementById('update-toast'), list = document.getElementById('update-toast-changelog');
+    const box = t.getBoundingClientRect(), btn = document.getElementById('update-reload-btn').getBoundingClientRect();
+    list.scrollTop = 400;
+    return { top: box.top, bottom: box.bottom, h: innerHeight, btnBottom: btn.bottom, scrolls: list.scrollHeight > list.clientHeight + 20, moved: list.scrollTop > 0 };
+  });
+  expect(r.top).toBeGreaterThanOrEqual(0);           // the title is on the screen
+  expect(r.bottom).toBeLessThanOrEqual(r.h);
+  expect(r.btnBottom).toBeLessThanOrEqual(r.h);      // Update Now stays reachable
+  expect(r.scrolls).toBe(true);
+  expect(r.moved).toBe(true);                        // the list itself scrolls
+});

@@ -105,6 +105,11 @@ body { font-family: var(--font-body); background: var(--bg-dark); color: var(--t
 #update-toast { display: none; position: fixed; bottom: calc(24px + env(safe-area-inset-bottom, 0px)); right: 24px; z-index: 9998; padding: 20px 22px; background: rgba(11,16,35,0.98); border: 1px solid rgba(251,191,36,0.4); border-radius: 10px; font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 2px; color: var(--text-dim); text-transform: uppercase; max-width: 360px; width: calc(100vw - 48px); box-shadow: 0 0 40px rgba(251,191,36,0.12), 0 20px 60px rgba(0,0,0,0.6); animation: toastIn 0.4s cubic-bezier(0.4,0,0.2,1) forwards; }
 @keyframes toastIn { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
 #update-toast.visible { display: flex; flex-direction: column; gap: 14px; }
+/* A long list of changes scrolls inside the window; the title and the buttons stay put. Without a height cap the
+   window grew taller than a phone screen, the top ran off the screen and nothing could be scrolled. */
+#update-toast { max-height: calc(100vh - 40px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); max-height: calc(100dvh - 40px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); box-sizing: border-box; }
+#update-toast-header, #update-toast-divider, #update-toast-footer { flex-shrink: 0; }
+#update-toast-changelog { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y; padding-right: 4px; }
 #update-toast-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 #update-toast-title { font-family: var(--font-display); font-size: 0.8rem; font-weight: 700; letter-spacing: 3px; color: var(--yellow-bright); margin-bottom: 4px; }
 #update-toast-version { font-size: 0.62rem; letter-spacing: 2px; color: var(--blue-electric); }
