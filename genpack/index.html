@@ -491,8 +491,9 @@ async function openJobs(){
    What the permit needs pictures of, checked while the tech is still on site. A picture counts from the stop it was
    snapped at ("Panel schedule", "Gas meter"…) or from what the AI read says it shows. */
 var SHOT_NAMES={ panel:'a panel with the cover off', schedule:'the panel schedule', meter:'the meter / service', genspot:'the generator spot',
-  tank:'the LP tank or tank spot', gasmeter:'the gas meter', poolpanel:'the pool panel / equipment', nameplate:'AC and big-load nameplates' };
-var SHOT_FROM_LABEL={ 'Meter / service':'meter', 'Panel':'panel', 'Panel schedule':'schedule', 'Nameplate':'nameplate', 'Generator spot':'genspot', 'Gas meter':'gasmeter', 'Tank spot':'tank' };
+  tank:'the LP tank or tank spot', gasmeter:'the gas meter', poolpanel:'the pool panel / equipment', nameplate:'AC and big-load nameplates',
+  breakers:'the breakers and their sizes (door open, inner cover on)' };   // not on the permit list — it's for reading breaker sizes
+var SHOT_FROM_LABEL={ 'Breakers (sizes)':'breakers', 'Meter / service':'meter', 'Panel':'panel', 'Panel schedule':'schedule', 'Nameplate':'nameplate', 'Generator spot':'genspot', 'Gas meter':'gasmeter', 'Tank spot':'tank' };
 function shotsNeeded(){ var v=job.v||{}, k=['panel','schedule','meter','genspot'];
   if(v.fuel==='lp') k.push('tank'); if(v.fuel==='ng') k.push('gasmeter'); if(v.hasPool==='yes') k.push('poolpanel'); k.push('nameplate'); return k; }
 function shotCheck(){
@@ -718,7 +719,7 @@ async function sortStills(){
     content.push({type:'text',text:'These pictures are from a standby-generator site visit. For each picture, list what it clearly shows from: '+
       kinds.map(function(k){ return k+' ('+SHOT_NAMES[k]+')'; }).join('; ')+
       '. A panel schedule is the printed or handwritten breaker directory / circuit label list, usually on the inside of the panel door — a close-up of that label alone is a schedule. '+
-      'panel = the breakers with the dead front or cover off. nameplate = the data plate of an AC condenser, air handler, water heater, pool pump or other big load. '+
+      'panel = the panel with its dead front (the inner cover) REMOVED — wires, bus bars and lugs showing. breakers = the panel door open with the dead front still ON — only the breaker handles and their sizes show (a picture to read breaker sizes; it is NOT panel). nameplate = the data plate of an AC condenser, air handler, water heater, pool pump or other big load. '+
       'genspot = the outside ground where the generator would go. An LP tank may be buried: only its dome / lid shows. A picture can show more than one; none is fine. '+
       'Return STRICT JSON only: {"1":{"kinds":["kind",...]}, "2":{"kinds":[]}, ...}'});
     var r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
@@ -762,7 +763,7 @@ async function readCheck(){
   }catch(e){}
   setStatus(null);
 }
-var SHOT_TAGS=[['panel','Panel (cover off)'],['schedule','Panel schedule'],['meter','Meter / service'],['genspot','Generator spot'],['tank','Tank / tank spot'],['gasmeter','Gas meter'],['poolpanel','Pool panel'],['nameplate','Nameplate'],['','Other']];
+var SHOT_TAGS=[['panel','Panel (cover off)'],['breakers','Breakers (sizes)'],['schedule','Panel schedule'],['meter','Meter / service'],['genspot','Generator spot'],['tank','Tank / tank spot'],['gasmeter','Gas meter'],['poolpanel','Pool panel'],['nameplate','Nameplate'],['','Other']];
 function askShotTag(i){
   var box=$('shotTag'), p=photos[i]; if(!box||!p) return;
   box.innerHTML='<div class="hint" style="margin:0">What is this picture?</div><div class="chips">'+SHOT_TAGS.map(function(t){ return '<button type="button" data-k="'+t[0]+'">'+esc(t[1])+'</button>'; }).join('')+'</div>';
@@ -897,7 +898,7 @@ async function zoomParts(p, label){
     out.push({type:'text',text:label+' — bottom half, zoomed in'}); out.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:b}}); }
   return out;
 }
-var WRITING_KINDS=['panel','schedule','nameplate','meter','gasmeter','poolpanel'];
+var WRITING_KINDS=['panel','breakers','schedule','nameplate','meter','gasmeter','poolpanel'];
 function hasWriting(p){ return [p.kind].concat(p.kinds||[]).some(function(k){ return WRITING_KINDS.indexOf(k)>=0; }); }
 function downscale(file,max,q){
   return new Promise(function(res,rej){
@@ -1259,7 +1260,7 @@ function aiPrompt(){
   "swLoc: where the estimator says the transfer switch will go — 'at the meter' (beside / next to / under the meter, on the meter wall, or 'here' while standing at the meter), "+
   "'back-to-back with panel' (outside, on the other side of the wall from Panel A), or 'inside' (inside, next to the panel). "+
   "shots: for each picture (numbered in the order sent, from 1), what it mainly shows — one of "+Object.keys(SHOT_NAMES).join(' | ')+" | other: "+
-  "panel = a panel with the cover off, schedule = a panel schedule / breaker directory, meter = the electric meter or meter main, genspot = where the generator goes, "+
+  "panel = a panel with the dead front (inner cover) removed — wires and bus showing; breakers = door open, dead front on, only breaker handles and sizes showing (not panel); schedule = a panel schedule / breaker directory, meter = the electric meter or meter main, genspot = where the generator goes, "+
   "tank = an LP tank or its spot, gasmeter = the gas meter, poolpanel = a pool sub-panel or pool equipment pad, nameplate = an AC / air handler / big-load nameplate. "+
   "tankPlace: 'UG' when a picture shows a buried tank — only a round dome / lid sticks out of the lawn or a bed — 'AG' when the whole tank sits above ground; tankNew 'existing' if it's already there. "+
   "hasPool: 'yes' if any picture shows a pool, spa, screened pool cage, pool equipment pad (pump, filter, heater) or a pool sub-panel, or the panel schedule has a pool breaker; "+
@@ -1345,7 +1346,7 @@ function schedPics(){ var out=[]; photos.forEach(function(p,i){ if(p.kind==='sch
    breaker sizes) go in. */
 async function aiReadPanels(model){
   var S=schedPics(); if(!S.length) return false;
-  var P=[]; photos.forEach(function(p,i){ if(S.indexOf(i)<0 && (p.kind==='panel' || (p.kinds||[]).indexOf('panel')>=0) && P.length<3) P.push(i); });
+  var P=[]; photos.forEach(function(p,i){ if(S.indexOf(i)<0 && /^(breakers|panel)$/.test(p.kind||'') || (S.indexOf(i)<0 && (p.kinds||[]).some(function(k){ return k==='breakers'||k==='panel'; }))) { if(P.length<4 && P.indexOf(i)<0) P.push(i); } });
   var content=[];
   var SP2=S.concat(P); for(var zi=0; zi<SP2.length; zi++){ var i0=SP2[zi]; content=content.concat(await zoomParts(photos[i0], (S.indexOf(i0)>=0?'Panel schedule picture ':'Panel picture (for breaker sizes and handle ties) ')+(i0+1))); }
   content.push({type:'text',text:

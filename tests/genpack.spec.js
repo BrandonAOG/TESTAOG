@@ -1815,8 +1815,12 @@ for (const mode of ['ai', 'text']) test('a sideways survey is turned upright bef
   expect(await open(page, '/genpack/')).toEqual([]);
   await readExample(page);
   await confirmJob(page);
-  if (mode === 'ai') { const b64 = require('fs').readFileSync('/root/.claude/uploads/c1d311dc-4af0-585c-a198-51fd0a18cc48/f84c7a60-survey.pdf').toString('base64');
-    await page.evaluate(b => { survey = { kind: 'pdf', name: 'survey.pdf', b64: b }; localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); }, b64); }
+  // 'ai': a scanned survey (no text layer — just a picture of the page), so only the AI can tell which way is up
+  if (mode === 'ai') await page.evaluate(async () => { const cv = document.createElement('canvas'); cv.width = 850; cv.height = 1100; const g = cv.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, 850, 1100); g.strokeStyle = '#000'; g.lineWidth = 3; g.strokeRect(120, 100, 600, 900); g.strokeRect(300, 350, 250, 400);
+    const d = await PDFLib.PDFDocument.create(); const pg = d.addPage([612, 792]); const img = await d.embedJpg(cv.toDataURL('image/jpeg', 0.8));
+    pg.drawImage(img, { x: 0, y: 0, width: 612, height: 792 });
+    const b = await d.save(); let s = ''; b.forEach(c => s += String.fromCharCode(c)); survey = { kind: 'pdf', name: 'survey.pdf', b64: btoa(s) }; localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); });
   else await page.evaluate(async () => { const d = await PDFLib.PDFDocument.create(); const pg = d.addPage([612, 792]); const f = await d.embedFont(PDFLib.StandardFonts.Helvetica);
     pg.drawRectangle({ x: 80, y: 80, width: 450, height: 630, borderWidth: 1.2, borderColor: PDFLib.rgb(0, 0, 0), color: PDFLib.rgb(1, 1, 1) });
     for (let i = 0; i < 8; i++) pg.drawText('LOT 12 BLOCK A SURVEY NOTE LINE ' + i, { x: 120 + i * 40, y: 150, size: 12, font: f, rotate: PDFLib.degrees(90) });
@@ -1864,4 +1868,20 @@ test('a text box turned in Acrobat (/Rotate 90 typewriter note) opens turned, no
   await expect.poll(() => page.evaluate(() => (window._aogExportState().notes || []).length), { timeout: 10000 }).toBe(2);
   const g = await page.evaluate(() => window._aogExportState().notes.find(x => /Outswing/.test(x.text)));
   expect(g.h).toBeLessThan(g.w * 0.75);
+});
+
+test('a door-open picture of the breakers is "Breakers (sizes)", not "Panel (cover off)"', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await page.addInitScript(() => { if (window.top !== window) return; try { localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); localStorage.removeItem('aog_genpack_job_v1'); } catch (e) {} });
+  let sortPrompt = '';
+  await page.route(/api\.anthropic\.com\/v1\/messages/, r => { const b = JSON.parse(r.request().postData()); const txt = b.messages[0].content.filter(c => c.type === 'text').map(c => c.text).join(' ');
+    const out = /For each picture, list/.test(txt) ? (sortPrompt = txt, { 1: { kinds: ['breakers'] }, 2: { kinds: ['breakers'] } }) : { 1: null, 2: null };
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(out) }] }) }); });
+  expect(await open(page, '/genpack/')).toEqual([]);
+  const png = await page.evaluate(() => { const cv = document.createElement('canvas'); cv.width = 200; cv.height = 260; cv.getContext('2d').fillRect(40, 20, 120, 220); return cv.toDataURL('image/jpeg').split(',')[1]; });
+  await page.setInputFiles('#photoInput', [0, 1].map(i => ({ name: 'b' + i + '.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(png, 'base64') })));
+  await expect.poll(() => page.evaluate(() => photos.map(p => p.label).join('|')), { timeout: 15000 }).toBe('Breakers (sizes)|Breakers (sizes)');
+  expect(sortPrompt).toContain('dead front still ON');
+  await expect(page.locator('#shotList')).toContainText('✗ a panel with the cover off');      // still needs a cover-off picture
+  expect(await page.evaluate(() => photos.every(p => hasWriting(p)))).toBe(true);            // breaker sizes get the zoomed-in check
 });
