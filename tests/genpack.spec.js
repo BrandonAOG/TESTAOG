@@ -89,7 +89,9 @@ test.describe('rules (no browser)', () => {
   test('sheet values: switch sizing, Kohler, parallel 60 kW, long-run voltage drop, 1,000 gal tank', () => {
     const G = rules();
     const sw = G.switchFor({ swAmps: '200', swCount: '1' });
-    expect([sw.cu, sw.al, sw.meterConduit]).toEqual(['3/0', '4/0', '2"']);
+    expect([sw.cu, sw.al, sw.meterConduit]).toEqual(['2/0', '4/0', '2"']);          // one 200 A switch: 2/0 CU or 4/0 AL
+    const sw2 = G.switchFor({ swAmps: '200', swCount: '2' });
+    expect([sw2.cu, sw2.al]).toEqual(['3/0', '4/0']);                                // more than one: 3/0 CU or 4/0 AL
     const k = G.wireFor({ genBrand: 'Kohler', genKw: 20, wireMat: 'CU', fuel: 'lp' });
     expect([k.breaker, k.conductor, k.conduit, k.control]).toEqual(['100 A', '#3', '1"', '3/4" PVC']);
     const p60 = G.wireFor({ genBrand: 'Generac', genKw: 60, cooling: 'liquid', fuel: 'lp', wireMat: 'CU', runFt: 80 });
@@ -258,11 +260,35 @@ test.describe('rules (no browser)', () => {
     expect(al).toContain('AL Wire|4/0 AL=48');              // 3 x 8 ft line side + 3 x 8 ft load side
     expect(al).toContain('CU Wire|#6 CU GRN=8');
     expect(al).toContain('#polaris-table|Straights|250 MCM=3');   // a 3/0 tap won't take 4/0
-    const cu = pick(Object.assign({}, base, { swAmps: 200, swCount: 2, svcAmps: 200, wireMat: 'CU' }));
+    const cu = pick(Object.assign({}, base, { swAmps: 200, swCount: 2, svcAmps: 200, feederMat: 'CU' }));
+    expect(pick(Object.assign({}, base, { swAmps: 200, swCount: 1, svcAmps: 200, wireMat: 'CU' }))).toContain('AL Wire|4/0 AL=48');   // copper generator wire doesn't make the switch wire copper
     expect(cu).toContain('CU Wire|3/0 CU=96');
     expect(cu).toContain('#polaris-table|Straights|3/0=6');
     const par = pick(Object.assign({}, base, { swAmps: 400, swCount: 1, svcAmps: 400, wireMat: 'AL' }));
     expect(par).toContain('AL Wire|250 AL=96');              // 2 sets
+  });
+
+  test('the meter / panel → switch wire is AL unless copper is said for it', () => {
+    const G = rules();
+    expect(G.parseScript('Copper wire for the generator, 50 feet.').v.feederMat).toBeUndefined();
+    expect(G.parseScript('The feeder will be copper.').v.feederMat).toBe('CU');
+    expect(G.parseScript('Run copper from the meter to the switch.').v.feederMat).toBe('CU');
+    expect(G.parseScript('meter main to switch in aluminum').v.feederMat).toBe('AL');
+  });
+
+  test('riser and iso pickers: plain-word labels under group headings', () => {
+    const G = rules();
+    expect(G.riserGroup('200A MM - ATS beside MM - B2B panel behind - Pool on MM UG')).toBe('200A Meter Main');
+    expect(G.riserLabel('200A MM - ATS beside MM - B2B panel behind - Pool on MM UG')).toBe('Switch beside meter main · panel behind the wall · pool on meter main (underground)');
+    expect(G.riserGroup('200A Meter + Disc - ATS inside - UG')).toBe('200A Meter + Disconnect');
+    expect(G.riserLabel('400A Meter - J-box under meter - 2 SE ATS - 2 panels')).toBe('2 SE switches · 2 panels');
+    expect(G.isoGroup('LP-12 500g Underground Tank - Concrete Dome - Underground Poly')).toBe('LP · buried tank');
+    expect(G.isoLabel('LP-12 500g Underground Tank - Concrete Dome - Underground Poly')).toBe('LP-12 · 500 gal buried tank · concrete dome · poly');
+    expect(G.isoLabel('AC CSST-02A LP Underground Tank - Concrete Dome - 2psi - Attic CSST - Underground Poly to Gen')).toBe('CSST-02A · LP buried tank · concrete dome · 2psi · attic CSST · poly to gen');
+    expect(G.isoGroup('NG-09 Existing Meter - Tee at Existing Riser w Existing Appliances - New Above-Ground Rigid')).toBe('Natural gas · existing meter / riser');
+    // every layout and iso gets a label and a group
+    const L = JSON.parse(read('risers/index.json')).layouts;
+    for (const l of L) { expect(G.riserLabel(l.layout).length).toBeGreaterThan(3); expect(G.riserGroup(l.layout)).toMatch(/^\d+A /); }
   });
 
   test('meter main heard however speech-to-text writes it', () => {
@@ -353,7 +379,9 @@ test('GenPack: read → summary → confirm → package', async ({ page }) => {
   await confirmJob(page);
   await expect(page.locator('#checksOut')).toContainText('City of Naples · Screening');
   await expect(page.locator('#gasOut')).toContainText('AC LP-15 500g Underground Tank');
-  await expect(page.locator('#riserLayout option').first()).toContainText('★ 200A MM - ATS inside - UG');
+  await expect(page.locator('#riserLayout option').first()).toHaveAttribute('value', /^200A MM - ATS inside - UG/);   // the value is still Eric's layout name
+  await expect(page.locator('#riserLayout option').first()).toContainText('★ 200A Meter Main · Switch inside · underground');   // shown in plain words
+  await expect(page.locator('#riserLayout optgroup').first()).toHaveAttribute('label', '★ Best for this job');
   await expect(page.locator('#lcOut')).toContainText('calculator\'s defaults');
   await expect(page.locator('#riserOut')).toContainText('26kW - 200A MM - ATS inside - UG');
   await expect(page.locator('#pickOut')).toContainText('ATS inside');

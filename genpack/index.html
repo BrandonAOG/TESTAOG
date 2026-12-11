@@ -1167,8 +1167,12 @@ function renderGas(){
 function isoChooser(iso){
   if(!iso || !iso.set) return '';
   var set=iso.set, auto=pkg.isoAuto||iso.name, list=G.isoList(set).map(function(n){ return set+' '+n; });
+  // short plain-word labels under group headings; the value stays Eric's iso name. The automatic pick comes first.
+  var opt=function(n){ return '<option value="'+esc(n)+'"'+(n===iso.name?' selected':'')+' title="'+esc(n)+'">'+(n===auto?'★ ':'')+esc(G.isoLabel(n))+'</option>'; };
+  var groups=[], by={}; list.forEach(function(n){ if(n===auto) return; var g=G.isoGroup(n); if(!by[g]){ by[g]=[]; groups.push(g); } by[g].push(n); });
   return '<label style="margin-top:8px">Gas iso</label><select id="isoChoose" onchange="chooseIso(this.value)">'+
-    list.map(function(n){ return '<option value="'+esc(n)+'"'+(n===iso.name?' selected':'')+'>'+(n===auto?'★ ':'')+esc(n)+'</option>'; }).join('')+'</select>'+
+    (list.indexOf(auto)>=0?'<optgroup label="★ Automatic pick">'+opt(auto)+'</optgroup>':'')+
+    groups.map(function(g){ return '<optgroup label="'+esc(g)+'">'+by[g].map(opt).join('')+'</optgroup>'; }).join('')+'</select>'+
     (job.isoPick?'<div class="hint">Picked by hand. <a href="#" onclick="chooseIso(\'\');return false">Go back to the automatic pick</a></div>':'');
 }
 function chooseIso(name){ job.isoPick = name && name!==(pkg.isoAuto||'') ? name : null; saveJob(); buildPackage(); }
@@ -1288,7 +1292,13 @@ function populateRiser(){
   if(!pkg.layouts.length){ sel.innerHTML='<option value="">Riser index not found</option>'; $('riserOut').textContent='Upload the risers/ folder (index.json + packs) to the hub.'; return; }
   var ranked=G.riserRank(pkg.layouts, v);
   var keep = job.layout && ranked.some(function(r){return r.layout===job.layout;}) ? job.layout : ranked[0].layout;
-  sel.innerHTML = ranked.map(function(r,i){ return '<option value="'+esc(r.layout)+'"'+(r.layout===keep?' selected':'')+'>'+(i===0?'★ ':'')+esc(r.layout)+'</option>'; }).join('');
+  // short plain-word labels under group headings; the value stays Eric's layout name. The top 3 for this job come first.
+  pkg.riserTop = ranked[0].layout;
+  var opt=function(name, full){ return '<option value="'+esc(name)+'"'+(name===keep?' selected':'')+' title="'+esc(name)+'">'+(name===pkg.riserTop?'★ ':'')+esc((full?G.riserGroup(name)+' · ':'')+G.riserLabel(name))+'</option>'; };
+  var top=ranked.slice(0,3).map(function(r){ return r.layout; }), groups=[], by={};
+  pkg.layouts.forEach(function(l){ if(top.indexOf(l.layout)>=0) return; var g=G.riserGroup(l.layout); if(!by[g]){ by[g]=[]; groups.push(g); } by[g].push(l.layout); });
+  sel.innerHTML = '<optgroup label="★ Best for this job">'+top.map(function(n){ return opt(n,true); }).join('')+'</optgroup>'+
+    groups.map(function(g){ return '<optgroup label="'+esc(g)+'">'+by[g].map(function(n){ return opt(n,false); }).join('')+'</optgroup>'; }).join('');
   $('riserGround').value = (job.layout ? job.grounding : v.grounding) || 'Rods';
   riserChanged('init');
 }
@@ -1307,7 +1317,7 @@ function riserChanged(from){
   if(+job.kwDrawing!==+v.genKw) notes.push('No '+v.genKw+' kW drawing for this layout — showing '+job.kwDrawing+' kW.');
   notes=notes.concat(G.riserNotes(v, job.layout));
   if(p.template) notes.push('Pick-list template: '+(p.templateNote||p.template)+'.');
-  var best = sel.selectedIndex===0;
+  var best = sel.value===pkg.riserTop;
   $('riserOut').innerHTML = '<span class="mono">'+esc(file)+'.pdf</span><br>'+(best?'Picked by Walkthrough AI from what was heard — confirm the layout. ':'')+esc(notes.join(' '))+'<div id="riserFill"></div>';
   riserSlots().then(function(all){ var f=G.riserFill(job.v, all[file]);
     $('riserFill').innerHTML='<div style="margin-top:6px">Writes on the riser: '+esc(f.edits.map(function(e){return e.text;}).join(' · ')||'nothing')+'</div>'+(f.flags.length?'<ul class="flags">'+f.flags.map(function(x){return '<li>'+esc(x)+'</li>';}).join('')+'</ul>':''); })

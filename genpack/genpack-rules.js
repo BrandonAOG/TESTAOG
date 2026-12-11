@@ -142,6 +142,7 @@
     ['Wire run', 'runNineties', 'Nineties', 'num'],
     ['Wire run', 'wireMethod', 'Generator wire', 'select', ['Gen-Pro', 'THHN']],
     ['Wire run', 'wireMat', 'Wire material', 'select', ['AL', 'CU']],
+    ['Wire run', 'feederMat', 'Meter / panel → switch wire', 'select', ['AL', 'CU']],
     ['Wire run', 'straightRunFt', 'Longest straight exposed run (ft)', 'num'],
     ['Wire run', 'crosses', 'Crosses', 'text'],
     ['Wire run', 'estopLoc', 'E-stop location', 'text'],
@@ -313,6 +314,9 @@
     if ((r = m(/\b(ufer|ufa|uffer|oofer|hoofer|you ?f[eu]r|uber ground|ground(?:ing)? (?:is|was)? ?uber|concrete[- ]encased|ground rods?|rods)\b/))) put('grounding', /rod/.test(r[1]) ? 'Rods' : 'Ufer');
     if ((r = m(/\bgen[- ]?pro\b/))) put('wireMethod', 'Gen-Pro');
     if ((r = m(/\b(aluminum|copper)\b/))) put('wireMat', r[1] === 'copper' ? 'CU' : 'AL');
+    // the wire between the meter / panel and the transfer switch (not the generator wire): AL unless said
+    if ((r = m(/\b(?:feeders?|service (?:wire|conductors?|feed)|(?:meter|panel)(?: main)? to (?:the )?(?:transfer )?switch|switch to (?:the )?panel|line[- ]side|load[- ]side|extension)\b[^.]{0,40}?\b(alumin(?:i)?um|copper|al|cu)\b|\b(alumin(?:i)?um|copper)\b[^.]{0,25}?\b(?:feeders?|service (?:wire|conductors?)|(?:to|from) the (?:transfer )?switch)\b/)))
+      put('feederMat', /^(copper|cu)$/.test(r[1] || r[2]) ? 'CU' : 'AL');
     if ((r = m(/\be-?stop\s+(?:at|on|goes)\s+(.+?),\s*run\s*(\d+)\s*(?:feet|foot|ft)/))) {
       put('estopLoc', grab(/\be-?stop\s+(?:at|on|goes)\s+(.+?),\s*run/)); put('estopFt', +r[2]);
     }
@@ -589,11 +593,15 @@
     var row = S.switchSizing.filter(function (r) { return +r['Rating (A)'] === amps; })[0];
     if (!row) return { needsSheet: true, text: (amps || '?') + ' A isn\'t on the Switch sizing tab (150, 200, 300, 400)' };
     var single = count === 1, alt = single ? S.switchSizing310_12.filter(function (r) { return +r['Rating (A)'] === amps; })[0] : null;
-    return { amps: amps, count: count, cu: wire(row['CU conductor']), al: wire(row['AL conductor']),
+    /* 200 A (Brandon, 12/10/26): ONE switch carrying the house → 2/0 CU or 4/0 AL (the 310.12 row);
+       more than one switch → 3/0 CU or 4/0 AL (the main row). Conduit stays as the main row gives it. */
+    var cuW = wire(row['CU conductor']), alW = wire(row['AL conductor']), other = '';
+    if (amps === 200 && single && alt) { other = cuW + ' CU / ' + alW + ' AL with more than one switch'; cuW = wire(alt['CU conductor']); alW = wire(alt['AL conductor']); }
+    return { amps: amps, count: count, cu: cuW, al: alW,
       meterConduit: row['Meter to switch, Sch 80, CU'], meterConduitAL: row['Meter to switch, Sch 80, AL'],
       panelConduit: row['Switch to panel, Sch 40, CU'], egc: wire(row['EGC CU (switch to panel)']) + ' CU / ' + wire(row['EGC AL (switch to panel)']) + ' AL', notes: row.Notes,
-      alt310_12: alt ? (wire(alt['CU conductor']) + ' CU / ' + wire(alt['AL conductor']) + ' AL (310.12, one switch carrying the whole house)') : '',
-      text: count + ' × ' + amps + ' A ASE · meter → switch ' + wire(row['CU conductor']) + ' CU or ' + wire(row['AL conductor']) + ' AL in ' + row['Meter to switch, Sch 80, CU'] + ' Sch 80 · switch → panel same + EGC ' + wire(row['EGC CU (switch to panel)']) + ' CU',
+      alt310_12: other || (alt ? (wire(alt['CU conductor']) + ' CU / ' + wire(alt['AL conductor']) + ' AL (310.12, one switch carrying the whole house)') : ''),
+      text: count + ' × ' + amps + ' A ASE · meter → switch ' + cuW + ' CU or ' + alW + ' AL in ' + row['Meter to switch, Sch 80, CU'] + ' Sch 80 · switch → panel same + EGC ' + wire(row['EGC CU (switch to panel)']) + ' CU',
       src: src('Switch sizing', row._row) };
   }
   function passThrough(kw) { kw = +kw; return kw <= 28 ? '1-1/4"' : kw <= 38 ? '1-1/2"' : kw <= 48 ? '2"' : ''; }  // templates: "1-1/4" up to 28 kW, 1-1/2" 30-38 kW, 2" 40-48 kW"
@@ -1263,11 +1271,11 @@
     var k = /\(\s*[x×]\s*(\d+)/.exec(t);
     return (m[1] ? +m[1] : 1) * +m[2] * (k ? +k[1] : 1);
   }
-  // "3/0 CU / 4/0 AL" → the job's material (wire material on the summary, AL when not set); "#6 CU" / "250 MCM AL" → as written
+  // "3/0 CU / 4/0 AL" → the meter / panel → switch wire material on the summary (AL when not said); "#6 CU" / "250 MCM AL" → as written
   function feederPick(size, v) {
     var t = String(size || ''), C = '(?:(\\d+)\\s*sets?\\s*[x×]\\s*)?(#?\\d+(?:\\/0)?)\\s*(?:MCM|AWG|kcmil)?\\s*';
     var both = new RegExp(C + 'CU\\s*\\/\\s*' + C + 'AL', 'i').exec(t);
-    if (both) { var cu = v.wireMat === 'CU'; return { size: cu ? both[2] : both[4], mat: cu ? 'CU' : 'AL', sets: +(cu ? both[1] : both[3]) || 1 }; }
+    if (both) { var cu = v.feederMat === 'CU'; return { size: cu ? both[2] : both[4], mat: cu ? 'CU' : 'AL', sets: +(cu ? both[1] : both[3]) || 1 }; }
     var one = new RegExp(C + '(CU|AL)\\b', 'i').exec(t);
     return one ? { size: one[2], mat: one[3].toUpperCase(), sets: +one[1] || 1 } : null;
   }
@@ -1465,7 +1473,62 @@
     return o.concat(loadOps(loads));
   }
 
+  /* ---------------------------------------------------------- picker labels
+     The riser and gas-iso pickers show short plain-word labels under group headings. The option VALUE stays
+     Eric's exact file name, so picking opens the same drawing. */
+  function expandSvc(t) {
+    return t.replace(/\bMM\b/g, 'Meter Main').replace(/\b(\d+) Disc\b/g, '$1 Disconnects').replace(/\bDisc\b/g, 'Disconnect');
+  }
+  var RISER_WORDS = [
+    [/^(\d+) ATS beside MM$/, '$1 switches beside meter main'], [/^ATS beside MM$/, 'Switch beside meter main'],
+    [/^(\d+) ATS inside$/, '$1 switches inside'], [/^ATS inside$/, 'Switch inside'],
+    [/^(\d+) ATS true B2B drilled$/, '$1 switches back-to-back (drilled)'], [/^ATS true B2B drilled$/, 'Switch back-to-back (drilled)'],
+    [/^ATS B2B side by side$/, 'Switch back-to-back, side by side'],
+    [/^B2B panels? behind$/, function (m) { return /panels/.test(m) ? 'panels behind the wall' : 'panel behind the wall'; }],
+    [/^UG$/, 'underground'], [/^Attic$/, 'attic'],
+    [/^Pool from Panel A$/, 'pool from Panel A'], [/^Pool on MM( UG| Attic)?$/, function (m, w) { return 'pool on meter main' + (w ? ' (' + (/UG/.test(w) ? 'underground' : 'attic') + ')' : ''); }],
+    [/^Pool sub-panel off ATS (\d+)( UG| Attic)?$/, function (m, n, w) { return 'pool sub-panel off switch ' + n + (w ? ' (' + (/UG/.test(w) ? 'underground' : 'attic') + ')' : ''); }],
+    [/^(\d+) SE ATS each side$/, '$1 SE switches, one each side'], [/^(\d+) SE ATS right$/, '$1 SE switches on the right'], [/^(\d+) SE ATS$/, '$1 SE switches'],
+    [/^SE ATS$/, 'SE switch'], [/^LR-LL$/, 'LR-LL lines'], [/^Wireway$/, 'wireway'], [/^J-box under meter$/, 'J-box under meter'], [/^(\d) panels?$/, function (m, n) { return n + (n === '1' ? ' panel' : ' panels'); }]
+  ];
+  function riserGroup(name) {
+    var parts = String(name).split(' - '), head = expandSvc(parts[0]);
+    if (parts.length > 1 && /J-box/.test(parts[1])) return head + ' · J-box under meter';
+    if (/^\d+A Meter$/.test(parts[0]) && /SE ATS/.test(parts[1] || '')) return head + ' · SE switches';
+    return head;
+  }
+  function riserLabel(name) {
+    var parts = String(name).split(' - ').slice(1), g = riserGroup(name), out = [];
+    parts.forEach(function (seg) {
+      if (/J-box under meter/.test(g) && /^J-box under meter$/.test(seg)) return;
+      for (var i = 0; i < RISER_WORDS.length; i++) if (RISER_WORDS[i][0].test(seg)) { out.push(seg.replace(RISER_WORDS[i][0], RISER_WORDS[i][1])); return; }
+      out.push(seg);
+    });
+    var t = out.join(' · ') || name; return t.charAt(0).toUpperCase() + t.slice(1);
+  }
+  function isoGroup(name) {
+    var n = String(name).replace(/^(AC|LC) /, '');
+    if (/Existing LP System/i.test(n)) return 'LP · existing system';
+    if (/^LP-/.test(n) && /Underground Tank/i.test(n)) return 'LP · buried tank';
+    if (/^LP-/.test(n)) return 'LP · above-ground tank';
+    if (/^CSST-/.test(n)) return /^CSST-0?2/.test(n) ? 'Attic CSST · LP tank' : 'Attic CSST · natural gas';
+    if (/Tie-In|Tee Into/i.test(n)) return 'Natural gas · tie into the house line';
+    if (/Existing Meter|Existing Riser/i.test(n)) return 'Natural gas · existing meter / riser';
+    return 'Natural gas · from the meter';
+  }
+  function isoLabel(name) {
+    var n = String(name).replace(/^(AC|LC) /, ''), m = /^([A-Z]+-\d+[A-Z]?)\s+(.*)$/.exec(n);
+    if (!m) return n;
+    var t = m[2].replace(/(\d)x120g/g, '$1 × 120 gal').replace(/\b(\d+)g\b/g, '$1 gal').replace(/1-1-4in/g, '1-1/4"').replace(/\b1in\b/g, '1"')
+      .replace(/Above-Ground Tanks?/g, function (x) { return /s$/.test(x) ? 'above-ground tanks' : 'above-ground tank'; }).replace(/Underground Tank/g, 'buried tank')
+      .replace(/Underground Poly/g, 'poly').replace(/Above-Ground Rigid/g, 'rigid').replace(/Concrete Dome/g, 'concrete dome').replace(/Standard Dome/g, 'standard dome')
+      .replace(/Gen on Stand/g, 'gen on stand').replace(/Existing LP System - /g, 'existing system · ').replace(/\s+-\s+/g, ' · ').replace(/\bto Gen\b/g, 'to gen')
+      .replace(/\bw\b/g, 'with').replace(/\b([A-Z])([a-z]+)\b/g, function (w, a, b) { return a.toLowerCase() + b; });   // plain lower case; NG, LP, CSST stay
+    return m[1] + ' · ' + t;
+  }
+
   global.GenPack = {
+    riserGroup: riserGroup, riserLabel: riserLabel, isoGroup: isoGroup, isoLabel: isoLabel,
     panelFlags: panelFlags,
     gasApplianceList: gasApplianceList, syncAppliances: syncAppliances,
     SRC: SRC, FIELDS: FIELDS, REQUIRED: REQUIRED,
