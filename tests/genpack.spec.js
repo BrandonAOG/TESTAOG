@@ -1188,3 +1188,64 @@ test('misses log: anything it could not put on a form is logged too, once', asyn
   expect(txt).toContain('Site Visit form — couldn’t find the box for: Made-up box (wanted to put “42”)');
   expect(txt).toContain('1 thing it couldn’t put on a form');
 });
+
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAIAAADRv8uKAAAAO0lEQVR4Xu3QUQ0AMAyE0K6SqmliJ2upCe6HZ4CE8+5UQieiyzDG1RhXY1yNcTXG1RhXY1yNcTUmtvoDGYsBmuB5WFEAAAAASUVORK5CYII=', 'base64');
+test('📷 Take a photo: one tap says what it is, and the photo checklist shows what the permit still needs', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  await expect(page.locator('#flagList')).toContainText('📷 No pictures yet — you need: a panel with the cover off, the panel schedule');
+  await expect(page.locator('#cameraInput')).toHaveAttribute('capture', 'environment');      // opens the camera straight away
+  await page.setInputFiles('#cameraInput', { name: 'IMG_1.png', mimeType: 'image/png', buffer: PNG });
+  await expect(page.locator('#shotTag')).toContainText('What is this picture?');
+  await page.click('#shotTag button:has-text("Panel schedule")');
+  await expect(page.locator('#shotList .ok')).toContainText('✓ the panel schedule');
+  await expect(page.locator('#shotList')).toContainText('✗ the meter / service');
+  await expect(page.locator('#photoRow .thumb .tl')).toHaveText('Panel schedule');
+});
+
+test('📁 Jobs: every walk-through is kept with its pictures; open an old one again or delete it', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await page.evaluate(() => new Promise(r => { const q = indexedDB.deleteDatabase('aog_walkthrough_jobs'); q.onsuccess = q.onerror = q.onblocked = () => r(); }));
+  await page.reload(); await page.waitForTimeout(400);
+  await readExample(page);
+  await page.setInputFiles('#cameraInput', { name: 'IMG_1.png', mimeType: 'image/png', buffer: PNG });
+  await page.click('#shotTag button:has-text("Meter / service")');
+  await page.waitForTimeout(1200);                                                         // saved in the background
+  await page.evaluate(() => { window.AOGConfirm = () => Promise.resolve(true); });
+  await page.click('text=↺ NEW JOB');
+  await expect(page.locator('#transcript')).toHaveValue('');
+  await expect(page.locator('#photoRow .thumb')).toHaveCount(0);
+  await page.click('text=📁 JOBS');
+  const row = page.locator('#jobsList .jrow');
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText('Smith · 1234 Example Lane, Naples');
+  await expect(row).toContainText('📷 1');
+  await row.locator('[data-open]').click();
+  await page.waitForLoadState('load'); await page.waitForTimeout(1200);
+  await expect(page.locator('#transcript')).toHaveValue(/1234 Example Lane/);               // the old job is back…
+  await expect(page.locator('#photoRow .thumb')).toHaveCount(1);                           // …with its picture
+  await expect(page.locator('#photoRow .thumb .tl')).toHaveText('Meter / service');
+  await page.evaluate(() => { window.AOGConfirm = () => Promise.resolve(true); });
+  await page.click('text=📁 JOBS');
+  await page.locator('#jobsList .jrow [data-del]').first().click();
+  await page.waitForLoadState('load'); await page.waitForTimeout(800);
+  await page.click('text=📁 JOBS');
+  await expect(page.locator('#jobsList')).toContainText('No jobs saved yet');
+});
+
+test('photo checklist: with the AI key, the AI read says what each picture shows', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await page.addInitScript(() => { if (window.top !== window) return; try { localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); localStorage.removeItem('aog_genpack_job_v1'); } catch (e) {} });
+  await page.route(/api\.anthropic\.com\/v1\/messages/, r => r.fulfill({ status: 200, contentType: 'application/json',
+    body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ fields: {}, shots: [{ picture: 1, kind: 'meter' }, { picture: 2, kind: 'genspot' }], flags: [] }) }] }) }));
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await page.setInputFiles('#photoInput', [{ name: 'a.png', mimeType: 'image/png', buffer: PNG }, { name: 'b.png', mimeType: 'image/png', buffer: PNG }]);
+  await page.fill('#transcript', EXAMPLE);
+  await page.click('#readBtn');
+  await expect(page.locator('#shotList .ok')).toHaveCount(2);
+  await expect(page.locator('#shotList')).toContainText('✓ the meter / service');
+  await expect(page.locator('#shotList')).toContainText('✓ the generator spot');
+  await expect(page.locator('#flagList')).toContainText('📷 No picture of: a panel with the cover off, the panel schedule');
+});
