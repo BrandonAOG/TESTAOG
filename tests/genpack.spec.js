@@ -1885,3 +1885,30 @@ test('a door-open picture of the breakers is "Breakers (sizes)", not "Panel (cov
   await expect(page.locator('#shotList')).toContainText('✗ a panel with the cover off');      // still needs a cover-off picture
   expect(await page.evaluate(() => photos.every(p => hasWriting(p)))).toBe(true);            // breaker sizes get the zoomed-in check
 });
+
+test('breaker sizes: a load above amps × volts × 0.80 is flagged, and an extra load with no nameplate is counted at that figure', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  const r = await page.evaluate(() => {
+    job.v = {}; job.src = {};
+    job.panels = [{ name: 'Panel 2', circuits: [{ ckt: '2,4', label: 'COOK TOP', amps: 30, poles: 2 }, { ckt: '20', label: 'OVEN', amps: 20, poles: 1 }, { ckt: '14', label: 'Shop', amps: 20, poles: 2 },
+      { ckt: '16', label: 'Kitchen GFCI', amps: 20, poles: 1 }, { ckt: '12', label: 'Island Recepts', amps: 20, poles: 1 }, { ckt: '10', label: 'Washer', amps: 20, poles: 1 }, { ckt: '17', label: 'Bedroom #2', amps: 15, poles: 1 }] }];
+    job.loads = [{ type: 'cooktop', name: 'Cooktop', panel: 'Panel 2', ckt: '2,4' }, { type: 'other', name: 'Warming drawer', va: 1000, panel: 'Panel 2', ckt: '20' }];
+    const iss = schedIssues().map(x => x.kind + ': ' + x.t);
+    const caps = job.panels[0].circuits.map(c => bkrCap(c));
+    const shop = job.panels[0].circuits[2]; shop.link = 'x'; addLoadFor(shop);
+    const added = job.loads.find(L => L.name === 'Shop');
+    const general = job.panels[0].circuits.slice(3).map(c => cktLink(c).key);
+    return { iss, caps, general, added: added && [added.va, added.volts, added.note] };
+  });
+  expect(r.caps.slice(0, 3)).toEqual([5760, 1920, 3840]);   // 30 A × 240 × 0.8, 20 A × 120 × 0.8, 20 A × 240 × 0.8
+  // lights and receptacles stay in the square footage (+ the 2 small-appliance and the laundry circuits): no breaker figure, no flag
+  expect(r.general).toEqual(['general', 'general', 'general', 'general']);
+  expect(r.iss.some(t => /ckt (16|12|10|17) /.test(t))).toBe(false);
+  expect(r.iss.some(t => /^over: ckt 2,4 .*at most 5,760 VA .*Cooktop at 6,000 VA/.test(t))).toBe(true);
+  expect(r.iss.some(t => /^over: ckt 20 /.test(t))).toBe(false);   // a 1,000 VA warming drawer fits a 20 A breaker
+  expect(r.added).toEqual([3840, 240, 'breaker estimate: 20 A × 240 V × 0.80']);
+  // and the schedule read is told to read the sizes off the breakers
+  const src = await page.evaluate(() => aiReadPanels.toString());
+  expect(src).toContain('BREAKER SIZES');
+});

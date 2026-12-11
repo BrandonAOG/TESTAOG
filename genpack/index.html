@@ -1355,6 +1355,7 @@ async function aiReadPanels(model){
     '"circuits":[{"ckt":"26,28","label":"AIR COMPRESSOR #1","amps":null,"poles":2,"sys":1,"role":"condenser"}]}],\n'+
     '"unreadable":["circuits 17-19: labels smudged", ...] — anything you could not read, so the tech can retake it,\\n'+
     '"loads":[{"type": one of '+G.LOAD_TYPES.join(' | ')+', "name": the label, fixed up ("Water heater"), "qty":1, "volts":120|240, "panel": the panel name it is on, "ckt":"27,29", "va": only if a rating is written}]}\n'+
+    'BREAKER SIZES: for every circuit, read "amps" off the breaker handle in the panel / breaker pictures (zoomed halves included). Match each breaker to its circuit by the numbers stamped beside it on the dead front (odd on one side, even on the other); a handle tie or one wide handle across two numbers = poles 2. Leave amps null only when you truly cannot see that breaker. '+
     'Rules: copy labels as written, in circuit order. Two numbers joined by a bracket or handle tie, or the SAME label on two circuits stacked on the same side (26 and 28 both "AIR COMPRESSOR #1"), are ONE 2-pole breaker: write it once with both numbers and poles 2. '+
     'Lines left blank or dashed are not circuits — leave them out; write SPARE / SPACE as written. Handwriting: read it as an electrician would (Disw = dishwasher, DISP = disposal, REF = refrigerator, Recepts = receptacles). '+
     'AC: AIR COMPRESSOR / A/C / CONDENSER / CU = the outdoor AC condenser (role "condenser"); AIR HANDLER / A/H / AHU / HANDLER = the air handler (role "air handler"); an air handler and the condenser with the same number are ONE HVAC system — give both that "sys" number. '+
@@ -2250,6 +2251,8 @@ function schedIssues(){
       else if(/^ac:\d$/.test(k.key) && isBlank(job.v['ahu'+k.key.slice(3)])) out.push({ p:pi, c:ci, kind:'ahu', t:where+' is '+keyName(k.key)+' — no size read, so the load calc counts it as '+AC_ASSUMED+' / '+G.stripDefault(3)+' kW. Snap its nameplate or fill AHU '+k.key.slice(3)+' on the summary.' });
       else if(/^x:/.test(k.key) && !keyInCalc(k.key)) out.push({ p:pi, c:ci, kind:'add', t:where+' isn’t in the load calc.' });
       else if(/^type:|^pool$/.test(k.key) && !keyInCalc(k.key)) out.push({ p:pi, c:ci, kind:'add', t:where+' ('+keyName(k.key)+') isn’t in the load calc.' });
+      // more load than the breaker can carry
+      var cap=bkrCap(c); if(cap){ (job.loads||[]).forEach(function(L){ var va=loadVaOn(L); if(va>cap && loadOn(L,c)) out.push({ p:pi, c:ci, kind:'over', t:where+' carries at most '+cap.toLocaleString()+' VA ('+c.amps+' A × '+bkrVolts(c)+' V × 0.80), but the load calc counts '+(L.name||keyName(loadKey(L)))+' at '+va.toLocaleString()+' VA — check its nameplate.' }); }); }
       // the walk-through says gas, the panel has a 240 V breaker for it
       var gasSaid={ 'type:dryer':v.dryer, 'type:range':v.range, 'type:cooktop':v.range, 'type:wh':v.waterHeater }[k.key];
       var lg=oneLegGas(c);
@@ -2318,6 +2321,15 @@ function linkOptions(cur){
   o.push(['pool','Pool equipment'],['x','Other big load (needs VA)']);
   return o.map(function(x){ return '<option value="'+x[0]+'"'+(x[0]===(cur||'')?' selected':'')+'>'+esc(x[1])+'</option>'; }).join('');
 }
+/* BREAKER CHECK (Brandon, 2026-12-11) — a breaker carries at most amps × volts × 0.80 (120 V single-pole, 240 V
+   two-pole): 20 A → 1,920 VA. A load the calc counts above that on its circuit is flagged; an extra load with no
+   nameplate is counted at that figure (labeled a breaker estimate). */
+var BKR_FACTOR=0.8;
+function bkrVolts(c){ return (c.poles===2 || cktNums(c.ckt).length>1) ? 240 : 120; }
+function bkrCap(c){ return +c.amps ? Math.round(+c.amps*bkrVolts(c)*BKR_FACTOR) : 0; }
+var COOK_DEFAULT={ oven:5000, cooktop:6000, range:8500 };   // matches genpack-rules COOK_VA
+function loadVaOn(L){ if(L.gas) return 0; var q=+L.qty||1; if(q>1 || (Array.isArray(L.ckts) && L.ckts.length>1)) return 0;   // a load spread over several circuits isn't checked per breaker
+  return +L.va || COOK_DEFAULT[L.type] || 0; }
 function cktTag(c){
   var k=cktLink(c), v=job.v, gas=!!oneLegGas(c) || ({'type:dryer':v.dryer,'type:range':v.range,'type:cooktop':v.range,'type:wh':v.waterHeater})[k.key]==='gas' && c.poles!==2 || (job.loads||[]).some(function(L){ return L.gas && loadOn(L, c); }), st=keyStatus(k.key, gas);
   if(!k.key) return { t:'not in the load calc', col:'#EF4444', st:'' };
@@ -2387,7 +2399,8 @@ function addLoadFor(c){
   if(k.key==='pool') L.type='pool_pump';
   else if((m=/^type:(\w+)$/.exec(k.key))) L.type=m[1];
   else if(k.key==='x:warming drawer'){ L.type='other'; L.name='Warming drawer'; L.va=WARMING_VA; L.volts=120; L.note='single-pole “'+c.label+'” circuit'; }
-  else { L.type='other'; L.va=+c.va||0; L.volts=c.poles===2?240:120;
+  else { L.type='other'; L.va=+c.va||0; L.volts=bkrVolts(c);
+    if(!L.va && bkrCap(c)){ L.va=bkrCap(c); L.note='breaker estimate: '+c.amps+' A × '+L.volts+' V × 0.80'; }
     if(!L.va){ c.link='x'; schedEdit=job.panels.indexOf(job.panels.filter(function(pn){ return pn.circuits.indexOf(c)>=0; })[0]); setStatus('err','Type the VA from the nameplate for “'+c.label+'” — the load calc needs it for an extra load.',$('confirmStatus')); return; } }
   job.loads=(job.loads||[]).concat([L]);
 }
