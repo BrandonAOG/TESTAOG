@@ -1304,3 +1304,44 @@ test('filled riser and iso have no PDF notes left (boxes and badges baked into t
   expect(r.iso).toBe(0);                     // …the filled copies don't
   expect(r.riser).toBe(0);
 });
+
+// a 6-second test video: 4 s of plain grey "yard", then 2 s of a white label covered in small black text (a schedule)
+async function makeVideo(page) {
+  return page.evaluate(async () => {
+    const c = document.createElement('canvas'); c.width = 640; c.height = 480; const g = c.getContext('2d');
+    const rec = new MediaRecorder(c.captureStream(15), { mimeType: 'video/webm' }), parts = [];
+    rec.ondataavailable = e => parts.push(e.data);
+    const t0 = performance.now(); let raf;
+    const draw = () => { const t = (performance.now() - t0) / 1000;
+      if (t < 4) { g.fillStyle = '#6b8e5a'; g.fillRect(0, 0, 640, 480); g.fillStyle = '#556b2f'; g.fillRect(0, 300, 640, 180); }
+      else { g.fillStyle = '#fafafa'; g.fillRect(0, 0, 640, 480); g.fillStyle = '#111'; g.font = '13px monospace';
+        for (let y = 20; y < 470; y += 16) for (let x = 10; x < 630; x += 160) g.fillText((y * 7 % 40) + ' KITCHEN 20A 2P', x, y); }
+      raf = requestAnimationFrame(draw); };
+    draw(); rec.start(200);
+    await new Promise(r => setTimeout(r, 6200)); rec.stop(); cancelAnimationFrame(raf);
+    await new Promise(r => rec.onstop = r);
+    const b = new Blob(parts, { type: 'video/webm' }); window.__vid = new File([b], 'walk.webm', { type: 'video/webm' }); return b.size;
+  });
+}
+test('without the AI key a video is not guessed at (no made-up "schedule" pictures)', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  test.setTimeout(90000);
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await makeVideo(page);
+  await page.evaluate(() => findShots(window.__vid));
+  expect(await page.evaluate(() => photos.length)).toBe(0);
+});
+test('with the AI key, the AI picks the best frame of each shot the permit still needs', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  test.setTimeout(90000);
+  await page.addInitScript(() => { if (window.top !== window) return; try { localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); localStorage.removeItem('aog_genpack_job_v1'); } catch (e) {} });
+  let asked = null;
+  await page.route(/api\.anthropic\.com\/v1\/messages/, r => { const b = JSON.parse(r.request().postData()); asked = b.messages[0].content.filter(c => c.type === 'image').length;
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: '{"panel":null,"schedule":3,"meter":1,"genspot":null,"nameplate":null}' }] }) }); });
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await makeVideo(page);
+  await page.evaluate(() => findShots(window.__vid));
+  expect(asked).toBeGreaterThan(2);
+  const got = await page.evaluate(() => photos.map(p => p.label).sort());
+  expect(got).toEqual(['Meter / service', 'Panel schedule']);
+});

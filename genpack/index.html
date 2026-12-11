@@ -573,14 +573,16 @@ $('photoInput').addEventListener('change', async function(e){
         var frames = await extractFrames(f, Math.max(1, Math.min(12, MAX_PICS - photos.length)));
         if(!frames.length) setStatus('err','Couldn’t read that video on this device — add photos instead.');
         else { frames.forEach(function(fr){ fr.fromVideo=f.name; if(photos.length<MAX_PICS) photos.push(fr); }); setStatus(null); }
-        if(window.AOGSpeech) videosToHear.push(f);
+        videosToHear.push(f);
       } else if (photos.length < MAX_PICS) photos.push(await downscale(f,1600,0.8));
     }catch(err){ setStatus('err','Couldn’t read that file — try another.'); }
   }
   renderPhotos();
   // Videos with sound: write out what was said (on the phone), one at a time, then read the job.
   var heard=false;
-  while(videosToHear.length){ var vf=videosToHear.shift(); if(await speechFromMedia(vf, {snap:true, name:vf.name})) heard=true; }
+  while(videosToHear.length){ var vf=videosToHear.shift();
+    if(window.AOGSpeech && await speechFromMedia(vf, {snap:true, name:vf.name})) heard=true;
+    try{ await findShots(vf); }catch(e){} }
   if(heard) readJob();
 });
 var videosToHear=[];
@@ -614,6 +616,72 @@ function viewPhoto(i){
   $('pvBox').addEventListener('touchend', function(e){ if(sx==null || (window.visualViewport && visualViewport.scale>1.05)) return; var t=e.changedTouches[0], dx=t.clientX-sx, dy=t.clientY-sy; sx=null;
     if(Math.abs(dx)>60 && Math.abs(dx)>Math.abs(dy)*1.5) go(dx<0?1:-1); }, {passive:true});
   show();
+}
+/* FIND THE SHOTS IN A VIDEO — the evenly spaced stills can miss the few seconds the camera was on the panel
+   schedule. So the whole video is looked through (a small frame every ~1.5 s): with the AI key, the AI picks the
+   best frame of each thing the permit needs (schedule, panel, meter, nameplates, tank or buried-tank dome…), and those
+   frames are added at full size and tagged, unless a tagged picture of that thing is already there. Without the key
+   nothing is guessed (a picture-only guess picked sunny stucco walls as "schedules" on a real walk-through) — the
+   stop words in the narration and the one-tap tags still label pictures. */
+function textScore(g,w,h){
+  /* "Looks like a printed panel schedule": somewhere in the frame (a window about a third wide, a quarter tall) there is
+     a light, colourless (paper white / tan — not leaves, lawn or sky) label covered in fine dark detail. Scored per window so a schedule on one side of the panel door still counts.
+     Also returns a tiny 8×8 picture of the frame, to tell frames apart. */
+  var out={score:0, sig:[]};
+  try{ var d=g.getImageData(0,0,w,h).data, L=new Float32Array(w*h), S=new Uint8Array(w*h);
+    for(var k=0,n=w*h;k<n;k++){ var q=k*4, mx=Math.max(d[q],d[q+1],d[q+2]), mn=Math.min(d[q],d[q+1],d[q+2]); L[k]=(d[q]+d[q+1]+d[q+2])/3; S[k]=mx-mn; }
+    for(var sy=0;sy<8;sy++) for(var sx=0;sx<8;sx++){ var a=0, c=0; for(var y=Math.floor(sy*h/8);y<Math.floor((sy+1)*h/8);y+=2) for(var x=Math.floor(sx*w/8);x<Math.floor((sx+1)*w/8);x+=2){ a+=L[y*w+x]; c++; } out.sig.push(c?a/c:0); }
+    var best=0, WX=3, WY=4;
+    for(var wy=0; wy<=WY*2-2; wy++) for(var wx=0; wx<=WX*2-2; wx++){        // half-overlapping windows
+      var x0=Math.floor(wx*w/(WX*2)), x1=Math.floor((wx+2)*w/(WX*2)), y0=Math.floor(wy*h/(WY*2)), y1=Math.floor((wy+2)*h/(WY*2)), e=0, li=0, ink=0, m=0;
+      for(var y=y0+1;y<y1-1;y++) for(var x=x0+1;x<x1-1;x++){ var l=L[y*w+x]; if(Math.abs(l-L[y*w+x+1])>40 || Math.abs(l-L[(y+1)*w+x])>40) e++; if(l>140 && S[y*w+x]<70) li++; else if(l<110) ink++; m++; }
+      if(!m) continue; var ef=e/m, lf=li/m, kf=ink/m;
+      if(ef>0.08 && lf>0.5 && kf>0.03 && kf<0.4){ var sc=ef*lf*Math.min(1,kf*8); if(sc>best) best=sc; }   // real ink: dark strokes, not just a bright textured wall
+    }
+    out.score=best;
+  }catch(err){}
+  return out;
+}
+function sigDiff(a,b){ if(!a||!b||a.length!==b.length) return 999; var s=0; for(var i=0;i<a.length;i++) s+=Math.abs(a[i]-b[i]); return s/a.length; }
+async function findShots(file){
+  var room=MAX_PICS-photos.length; if(room<=0 || !getKey() || navigator.onLine===false) return;
+  var have={}; photos.forEach(function(p){ var k=p.kind||SHOT_FROM_LABEL[p.label]; if(k) have[k]=1; });
+  var need=shotsNeeded().filter(function(k){ return !have[k]; }); if(!need.length) return;
+  setStatus('busy','Looking through the video for the panel schedule, panels and nameplates…');
+  // a small frame every second (up to 180 of them), scored for "printed label" and kept small for the AI
+  var frames=(await framesAt(file, function(dur){ var step=Math.max(1, dur/180), out=[]; for(var t=0.5;t<dur-0.2;t+=step) out.push(t); return out.length?out:[0.1]; }, {max:384, q:0.6, score:true, bail:180000})).filter(Boolean);
+  if(!frames.length){ setStatus(null); return; }
+  // for the AI (small frames are cheap — about 110 tokens each): every scene change, a frame at least every ~3 s
+  // so nothing in between is skipped (a tank dome in the lawn looks like the lawn before it), and the best
+  // "label" frames — up to 90 in all, spread over the whole video
+  var cand=[], last=null, lastT=-99, gap=Math.max(3, (frames[frames.length-1].t||0)/60);
+  frames.forEach(function(f){ if(!last || sigDiff(f.sig,last.sig)>12 || f.t-lastT>=gap){ cand.push(f); last=f; lastT=f.t; } });
+  frames.slice().sort(function(a,b){ return b.score-a.score; }).slice(0,4).forEach(function(f){ if(f.score>0 && cand.indexOf(f)<0) cand.push(f); });
+  if(cand.length>90){ var every=cand.length/90, keep=[]; for(var q=0;q<cand.length && keep.length<90;q+=every) keep.push(cand[Math.floor(q)]); cand=keep; }
+  cand.sort(function(a,b){ return a.t-b.t; });
+  var picks=[];   // {t, kind, label}
+  var key=getKey();
+  if(key && navigator.onLine!==false){
+    try{
+      var content=[]; cand.forEach(function(f,i){ content.push({type:'text',text:'Frame '+(i+1)}); content.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:f.b64}}); });
+      content.push({type:'text',text:'These are frames from a standby-generator site walk-through video. For each of these, give the number of the ONE frame that shows it best and sharpest — '+
+        'only if it is clearly there, else null: '+need.map(function(k){ return k+' ('+SHOT_NAMES[k]+')'; }).join('; ')+
+        '. A panel schedule is the printed or handwritten breaker directory / label list (usually on the panel door). An LP tank may be BURIED: then only its dome / lid shows in the lawn or a bed. Return STRICT JSON only: {"'+need.join('":n|null,"')+'":n|null}'});
+      var r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
+        headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+        body:JSON.stringify({model:getModel(),max_tokens:300,messages:[{role:'user',content:content}]})});
+      var j=await r.json().catch(function(){return null;});
+      var data=r.ok ? parseJSON((j&&j.content||[]).map(function(c){return c.text||'';}).join('')) : null;
+      if(data) need.forEach(function(k){ var n=+data[k]; if(n>=1 && n<=cand.length) picks.push({t:cand[n-1].t, kind:k, label:(SHOT_TAGS.filter(function(x){ return x[0]===k; })[0]||[])[1]}); });
+    }catch(e){}
+  }
+  var seen={}; picks=picks.filter(function(p){ var k=Math.round(p.t*2); if(seen[k]) return false; seen[k]=1; return true; }).slice(0, room);
+  if(picks.length){
+    var full=await framesAt(file, picks.map(function(p){ return p.t; }));
+    full.forEach(function(fr,i){ if(fr){ fr.kind=picks[i].kind; fr.label=picks[i].label; fr.found=true; photos.push(fr); } });
+    renderPhotos();
+  }
+  setStatus(null);
 }
 var SHOT_TAGS=[['panel','Panel (cover off)'],['schedule','Panel schedule'],['meter','Meter / service'],['genspot','Generator spot'],['tank','Tank / tank spot'],['gasmeter','Gas meter'],['poolpanel','Pool panel'],['nameplate','Nameplate'],['','Other']];
 function askShotTag(i){
@@ -673,22 +741,35 @@ async function snapStops(media, segs, fromName){
   var n=0; frames.forEach(function(fr,i){ if(fr){ fr.label=want[i].label; photos.push(fr); n++; } });
   renderPhotos(); return n;
 }
-function framesAt(media, times){
+function framesAt(media, times, opt){
+  opt=opt||{}; var MAXPX=opt.max||1600, Q=opt.q||0.78;
   return new Promise(function(resolve){
     var v=document.createElement('video'); v.muted=true; v.playsInline=true; v.setAttribute('playsinline',''); v.preload='auto';
     var url=URL.createObjectURL(media), out=[], done=false;
     function finish(){ if(done) return; done=true; try{URL.revokeObjectURL(url)}catch(e){} resolve(out); }
-    var bail=setTimeout(finish, 30000);
+    var bail=setTimeout(finish, opt.bail||30000);
     function grab(t){ return new Promise(function(res){
       var to=setTimeout(function(){ v.removeEventListener('seeked',on); out.push(null); res(); }, 5000);
       function on(){ clearTimeout(to); v.removeEventListener('seeked',on);
-        try{ var max=1600, w=v.videoWidth, h=v.videoHeight, sc=Math.min(1,max/Math.max(w,h)); w=Math.round(w*sc); h=Math.round(h*sc);
-          var c=document.createElement('canvas'); c.width=w; c.height=h; c.getContext('2d').drawImage(v,0,0,w,h);
-          var d=c.toDataURL('image/jpeg',0.78); out.push({dataUrl:d,media:'image/jpeg',b64:d.split(',')[1]}); }catch(e){ out.push(null); }
+        try{ var max=MAXPX, w=v.videoWidth, h=v.videoHeight, sc=Math.min(1,max/Math.max(w,h)); w=Math.round(w*sc); h=Math.round(h*sc);
+          var c=document.createElement('canvas'); c.width=w; c.height=h; var g=c.getContext('2d',{willReadFrequently:!!opt.score}); g.drawImage(v,0,0,w,h);
+          var d=c.toDataURL('image/jpeg',Q), fr={dataUrl:d,media:'image/jpeg',b64:d.split(',')[1],t:t};
+          if(opt.score){ var ts=textScore(g,w,h); fr.score=ts.score; fr.sig=ts.sig; }
+          out.push(fr); }catch(e){ out.push(null); }
         res(); }
       v.addEventListener('seeked',on); try{ v.currentTime=Math.min(t, (isFinite(v.duration)?v.duration-0.05:t)); }catch(e){ clearTimeout(to); out.push(null); res(); }
     }); }
-    v.onloadedmetadata=async function(){ try{ await v.play(); v.pause(); }catch(e){} for(var i=0;i<times.length;i++){ if(done) break; await grab(times[i]); } clearTimeout(bail); finish(); };
+    v.onloadedmetadata=async function(){ try{ await v.play(); v.pause(); }catch(e){}
+      if(typeof times==='function'){
+        var dur=isFinite(v.duration)&&v.duration>0?v.duration:0;
+        if(!dur){   // some recordings (WebM from a browser) don't say how long they are until you seek to the end
+          dur=await new Promise(function(res){ var to=setTimeout(function(){ res(0); }, 4000);
+            function on(){ if(isFinite(v.duration)&&v.duration>0){ clearTimeout(to); v.removeEventListener('durationchange',on); v.removeEventListener('seeked',on); res(v.duration); } }
+            v.addEventListener('durationchange',on); v.addEventListener('seeked',on); try{ v.currentTime=1e7; }catch(e){ res(0); } });
+        }
+        times=times(dur);
+      }
+      for(var i=0;i<times.length;i++){ if(done) break; await grab(times[i]); } clearTimeout(bail); finish(); };
     v.onerror=function(){ clearTimeout(bail); finish(); };
     v.src=url;
   });
@@ -771,7 +852,7 @@ function startRec(SR){
    script is named, the frame on screen is kept as a labeled picture. */
 var STOPS = [
   [/\baddress\b/, 'Front of house'], [/\bservice\b|\bmeter main\b|\bthe meter\b/, 'Meter / service'], [/\bpanel\b/, 'Panel'],
-  [/\bschedule\b/, 'Panel schedule'], [/\bnameplate\b|\bair handler\b|\bcondenser\b/, 'Nameplate'], [/\bswitch space\b/, 'Switch wall'],
+  [/\bschedule\b|\bbreaker (?:directory|list|labels?)\b|\bpanel (?:directory|labels?)\b|\bdirectory\b/, 'Panel schedule'], [/\bnameplate\b|\bair handler\b|\bcondenser\b/, 'Nameplate'], [/\bswitch space\b/, 'Switch wall'],
   [/\blb access\b/, 'LB access'], [/\bgenerator spot\b/, 'Generator spot'], [/\bwire run\b/, 'Wire run'], [/\be-?stop\b/, 'E-stop'],
   [/\bgas meter\b/, 'Gas meter'], [/\btank spot\b/, 'Tank spot'], [/\bregulator\b/, 'Regulator'], [/\bquestion for the pm\b/, 'Question for the PM']
 ];
@@ -1050,6 +1131,7 @@ function aiPrompt(){
   "shots: for each picture (numbered in the order sent, from 1), what it mainly shows — one of "+Object.keys(SHOT_NAMES).join(' | ')+" | other: "+
   "panel = a panel with the cover off, schedule = a panel schedule / breaker directory, meter = the electric meter or meter main, genspot = where the generator goes, "+
   "tank = an LP tank or its spot, gasmeter = the gas meter, poolpanel = a pool sub-panel or pool equipment pad, nameplate = an AC / air handler / big-load nameplate. "+
+  "tankPlace: 'UG' when a picture shows a buried tank — only a round dome / lid sticks out of the lawn or a bed — 'AG' when the whole tank sits above ground; tankNew 'existing' if it's already there. "+
   "hasPool: 'yes' if any picture shows a pool, spa, screened pool cage, pool equipment pad (pump, filter, heater) or a pool sub-panel, or the panel schedule has a pool breaker; "+
   "'no' only if the walk-through says there is none. poolFeed: 'meter main' or 'Panel A' if you can see where the pool panel is fed from. "+
   "grounding: from the pictures at the meter / service. Ufer = the grounding electrode conductor (usually bare copper, sometimes green) comes straight out of the slab, foundation or "+
@@ -1095,7 +1177,8 @@ async function aiReadWith(text, model){
   (data.flags||[]).forEach(function(s){ if(typeof s==='string') job.aiFlags.push(s); });
   job.loads=(Array.isArray(data.loads)?data.loads:[]).filter(function(L){ return L && G.LOAD_TYPES.indexOf(L.type)>=0; });
   // what each picture shows, for the photo checklist (the survey isn't counted: pictures are sent after it)
-  (Array.isArray(data.shots)?data.shots:[]).forEach(function(x){ var i=(+x.picture||0)-1; if(photos[i] && SHOT_NAMES[x.kind]) photos[i].kind=x.kind; });
+  (Array.isArray(data.shots)?data.shots:[]).forEach(function(x){ var i=(+x.picture||0)-1, t=SHOT_TAGS.filter(function(y){ return y[0]===x.kind; })[0];
+    if(photos[i] && SHOT_NAMES[x.kind]){ photos[i].kind=x.kind; if(t && (!photos[i].label || /\?$/.test(photos[i].label) || photos[i].fromVideo)) photos[i].label=t[1]; } });
   renderShotList();
 }
 /* DOUBLE CHECK — after the full read, every required field that is still blank gets one short, focused question:
