@@ -68,6 +68,13 @@ textarea{resize:vertical;min-height:90px}
 .btnrow .btn{width:auto;flex:1 1 160px}
 .hint{font-size:12px;color:var(--text2);line-height:1.5;margin-top:8px}
 .hint a{color:var(--accent)}
+#photoView{position:fixed;inset:0;z-index:9500;background:rgba(0,0,0,.94);display:flex;flex-direction:column;touch-action:pan-y pinch-zoom}
+#photoView .pv-top{display:flex;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top,0px)) 12px 8px;color:#fff;font:600 14px system-ui,sans-serif}
+#photoView .pv-top span{flex:1}
+#photoView button{background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.25);border-radius:10px;padding:9px 13px;font:700 15px system-ui,sans-serif;cursor:pointer}
+#photoView .pv-img{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:auto}
+#photoView img{max-width:100%;max-height:100%;object-fit:contain}
+#photoView .pv-nav{display:flex;justify-content:space-between;gap:10px;padding:8px 12px calc(12px + env(safe-area-inset-bottom,0px))}
 #shotTag .chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}#shotTag button{background:var(--bg3);color:var(--text);border:1px solid var(--border);border-radius:999px;padding:7px 11px;font-size:13px;cursor:pointer}#shotTag button:hover{border-color:var(--accent)}
 #shotList .ok{color:#10B981}#shotList .no{color:#F87171;font-weight:700}
 #jobsOv{position:fixed;inset:0;z-index:9000;background:rgba(0,0,0,.6);display:flex;align-items:flex-start;justify-content:center;padding:calc(12px + env(safe-area-inset-top,0px)) 12px 12px}
@@ -585,6 +592,29 @@ $('cameraInput').addEventListener('change', async function(e){
   try{ photos.push(await downscale(f,1600,0.8)); }catch(err){ setStatus('err','Couldn’t read that photo — try again.'); return; }
   renderPhotos(); askShotTag(photos.length-1);
 });
+/* Tap a picture to see it big: full screen, ‹ › or swipe for the next one, ✕ / Esc / tap the dark edge to close.
+   Pinch to zoom works on the phone. "What is it?" re-tags it for the photo checklist. */
+function viewPhoto(i){
+  var ov=$('photoView'); if(ov) ov.remove(); if(!photos[i]) return;
+  ov=document.createElement('div'); ov.id='photoView'; ov.setAttribute('role','dialog'); ov.setAttribute('aria-modal','true');
+  ov.innerHTML='<div class="pv-top"><span id="pvCap"></span><button type="button" id="pvTag">What is it?</button><button type="button" id="pvClose" aria-label="Close">✕</button></div>'+
+    '<div class="pv-img" id="pvBox"><img id="pvImg" alt=""></div><div class="pv-nav"><button type="button" id="pvPrev">‹ Previous</button><button type="button" id="pvNext">Next ›</button></div>';
+  document.body.appendChild(ov);
+  var at=i;
+  function show(){ var p=photos[at]; if(!p){ close(); return; } $('pvImg').src=p.dataUrl; $('pvCap').textContent=(p.label||'Picture')+' · '+(at+1)+' of '+photos.length;
+    $('pvPrev').style.visibility=at>0?'':'hidden'; $('pvNext').style.visibility=at<photos.length-1?'':'hidden'; }
+  function close(){ document.removeEventListener('keydown', key); ov.remove(); }
+  function go(d){ var n=at+d; if(n>=0 && n<photos.length){ at=n; show(); } }
+  function key(e){ if(e.key==='Escape') close(); else if(e.key==='ArrowLeft') go(-1); else if(e.key==='ArrowRight') go(1); }
+  document.addEventListener('keydown', key);
+  $('pvClose').onclick=close; $('pvPrev').onclick=function(){ go(-1); }; $('pvNext').onclick=function(){ go(1); };
+  $('pvTag').onclick=function(){ close(); askShotTag(at); $('shotTag').scrollIntoView({block:'center'}); };
+  $('pvBox').addEventListener('click', function(e){ if(e.target.id==='pvBox') close(); });
+  var sx=null, sy=0; $('pvBox').addEventListener('touchstart', function(e){ if(e.touches.length===1){ sx=e.touches[0].clientX; sy=e.touches[0].clientY; } else sx=null; }, {passive:true});
+  $('pvBox').addEventListener('touchend', function(e){ if(sx==null || (window.visualViewport && visualViewport.scale>1.05)) return; var t=e.changedTouches[0], dx=t.clientX-sx, dy=t.clientY-sy; sx=null;
+    if(Math.abs(dx)>60 && Math.abs(dx)>Math.abs(dy)*1.5) go(dx<0?1:-1); }, {passive:true});
+  show();
+}
 var SHOT_TAGS=[['panel','Panel (cover off)'],['schedule','Panel schedule'],['meter','Meter / service'],['genspot','Generator spot'],['tank','Tank / tank spot'],['gasmeter','Gas meter'],['poolpanel','Pool panel'],['nameplate','Nameplate'],['','Other']];
 function askShotTag(i){
   var box=$('shotTag'), p=photos[i]; if(!box||!p) return;
@@ -704,6 +734,7 @@ function renderPhotos(){
   photos.forEach(function(p,i){ var d=document.createElement('div'); d.className='thumb';
     d.innerHTML='<img src="'+p.dataUrl+'" alt=""><button class="x" type="button" aria-label="Remove picture">×</button>'+(p.label?'<span class="tl">'+esc(p.label)+'</span>':'');
     d.querySelector('button').onclick=function(){ photos.splice(i,1); renderPhotos(); };
+    var im=d.querySelector('img'); im.style.cursor='zoom-in'; im.title='Tap to see it big'; im.onclick=function(){ viewPhoto(i); };
     row.insertBefore(d,row.querySelector('.addphoto')); });
   $('photoHint').textContent = photos.length ? photos.length+' of '+MAX_PICS+' pictures.' : 'Up to '+MAX_PICS+' pictures. Video is cut into still frames.';
   renderShotList(); scheduleJobStore();
@@ -1409,7 +1440,38 @@ async function overlay(raw, plan){
       page.drawText(l,{x:x, y:y, size:size, font:f, color:C(sl.color,[0,0,0])});
     });
   }
+  flattenAnnots(page, P);
   return await doc.save();
+}
+/* The drawings' boxes, leader lines, badges and stamps are PDF "annotations" — and PDF viewers show those as
+   notes / comments (a red note marker, a comments list, things that move when tapped). Bake every one into the
+   page exactly where it draws, then take the annotations off: the riser / iso looks the same, with no notes. */
+function flattenAnnots(page, P){
+  try{
+    var ctx=page.doc.context, N=function(n){ return P.PDFName.of(n); }, arr=page.node.Annots(); if(!arr) return;
+    for(var i=0;i<arr.size();i++){
+      try{
+        var a=ctx.lookup(arr.get(i)); if(!a || !a.get) continue;
+        var fl=a.get(N('F')), flags=fl&&fl.asNumber?fl.asNumber():0; if(flags & (2|32)) continue;      // hidden / no-view: never drew
+        var st=String(a.get(N('Subtype'))||''); if(st==='/Popup' || st==='/Link') continue;
+        var ap=ctx.lookup(a.get(N('AP'))); if(!ap || !ap.get) continue;
+        var ref=ap.get(N('N')), nobj=ctx.lookup(ref);
+        if(nobj && nobj.get && !nobj.contents){ var as=a.get(N('AS')); ref=as?nobj.get(as):null; nobj=ref?ctx.lookup(ref):null; }   // appearance states: the current one
+        if(!nobj || !nobj.dict) continue;
+        var rect=a.get(N('Rect')).asArray().map(function(x){ return x.asNumber(); });
+        var bb=nobj.dict.get(N('BBox')), b=bb?bb.asArray().map(function(x){ return x.asNumber(); }):[0,0,1,1];
+        var mm=nobj.dict.get(N('Matrix')), m=mm?mm.asArray().map(function(x){ return x.asNumber(); }):[1,0,0,1,0,0];
+        var pts=[[b[0],b[1]],[b[2],b[1]],[b[0],b[3]],[b[2],b[3]]].map(function(q){ return [m[0]*q[0]+m[2]*q[1]+m[4], m[1]*q[0]+m[3]*q[1]+m[5]]; });
+        var x0=Math.min.apply(null,pts.map(function(q){return q[0];})), x1=Math.max.apply(null,pts.map(function(q){return q[0];}));
+        var y0=Math.min.apply(null,pts.map(function(q){return q[1];})), y1=Math.max.apply(null,pts.map(function(q){return q[1];}));
+        var rx0=Math.min(rect[0],rect[2]), rx1=Math.max(rect[0],rect[2]), ry0=Math.min(rect[1],rect[3]), ry1=Math.max(rect[1],rect[3]);
+        var sx=(x1-x0)?(rx1-rx0)/(x1-x0):1, sy=(y1-y0)?(ry1-ry0)/(y1-y0):1;
+        var name=page.node.newXObject('AogA', ref instanceof P.PDFRef ? ref : ctx.register(nobj));
+        page.pushOperators(P.pushGraphicsState(), P.concatTransformationMatrix(sx,0,0,sy,rx0-sx*x0,ry0-sy*y0), P.drawObject(name), P.popGraphicsState());
+      }catch(e1){}
+    }
+    page.node.delete(N('Annots'));
+  }catch(err){}
 }
 // The iso PDF with the job's numbers written over the template's placeholders.
 async function isoBytes(){

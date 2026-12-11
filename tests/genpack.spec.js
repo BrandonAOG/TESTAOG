@@ -1275,3 +1275,32 @@ test('📁 Jobs tidy themselves: pictures go after 20 days untouched (the summar
   await page.click('text=📁 JOBS');
   await expect(page.locator('#jobsList')).toContainText('pictures cleared after 20 days');
 });
+
+test('tap a picture to see it big; ‹ › moves between them; ✕ closes', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await page.setInputFiles('#photoInput', [{ name: 'a.png', mimeType: 'image/png', buffer: PNG }, { name: 'b.png', mimeType: 'image/png', buffer: PNG }]);
+  await page.locator('#photoRow .thumb img').first().click();
+  await expect(page.locator('#photoView')).toBeVisible();
+  await expect(page.locator('#pvCap')).toContainText('1 of 2');
+  await page.click('#pvNext'); await expect(page.locator('#pvCap')).toContainText('2 of 2');
+  await expect(page.locator('#pvNext')).toBeHidden();
+  await page.keyboard.press('ArrowLeft'); await expect(page.locator('#pvCap')).toContainText('1 of 2');
+  await page.click('#pvClose'); await expect(page.locator('#photoView')).toHaveCount(0);
+});
+
+test('filled riser and iso have no PDF notes left (boxes and badges baked into the page, same look)', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  await confirmJob(page);
+  const r = await page.evaluate(async () => {
+    const count = async b => { const d = await PDFLib.PDFDocument.load(b); const a = d.getPages()[0].node.Annots(); return a ? a.size() : 0; };
+    const iso = await isoBytes(), riser = await riserBytes();
+    const rawIso = await AOGIsos.get(pkg.iso.name);
+    return { iso: await count(iso), riser: await count(riser), before: await count(rawIso) };
+  });
+  expect(r.before).toBeGreaterThan(0);       // Eric's drawings carry them…
+  expect(r.iso).toBe(0);                     // …the filled copies don't
+  expect(r.riser).toBe(0);
+});
