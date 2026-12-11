@@ -256,6 +256,35 @@
 
   global.AOGFill = { apply: apply, locate: locate, KEY: KEY, ALL_KEY: ALL_KEY };
 
+  /* BACK TO WALKTHROUGH AI — a tool opened from Walkthrough AI gets a "✕ Walkthrough AI" button (bottom right, above the page)
+     that goes straight back to it. Walkthrough AI leaves 'aog_from_walkthrough' = {target, ts} in this tab's
+     sessionStorage; only that tool shows the button, for 3 hours. In a tab Walkthrough AI opened (the site
+     plan) the button closes the tab; otherwise it goes back (or opens Walkthrough AI). Never in a hidden
+     frame, never printed or captured into a PDF. */
+  var BACK_KEY = 'aog_from_walkthrough';
+  function backButton() {
+    if (global.top !== global) return;
+    var info = null; try { info = JSON.parse(sessionStorage.getItem(BACK_KEY) || 'null'); } catch (e) {}
+    if (!info || info.target !== pageName() || (info.ts && Date.now() - info.ts > 3 * 3600 * 1000)) return;
+    if (document.getElementById('aog-wt-back')) return;
+    var st = document.createElement('style');
+    st.textContent = '#aog-wt-back{position:fixed;bottom:calc(16px + env(safe-area-inset-bottom,0px));right:12px;z-index:2147483000;display:flex;align-items:center;gap:6px;' +
+      'background:#0f172a;color:#fff;border:2px solid #F97316;border-radius:999px;padding:8px 14px;font:700 14px/1 system-ui,-apple-system,sans-serif;' +
+      'box-shadow:0 4px 16px rgba(0,0,0,.45);cursor:pointer}#aog-wt-back b{color:#F97316;font-size:16px}@media print{#aog-wt-back{display:none!important}}';
+    document.head.appendChild(st);
+    var b = document.createElement('button');
+    b.type = 'button'; b.id = 'aog-wt-back'; b.setAttribute('data-html2canvas-ignore', 'true'); b.setAttribute('data-aog-no-lock', '');
+    b.title = 'Close and go back to Walkthrough AI'; b.innerHTML = '<b>✕</b> Walkthrough AI';
+    b.onclick = function () {
+      try { sessionStorage.removeItem(BACK_KEY); } catch (e) {}
+      if (info.tab && global.opener) { try { global.close(); } catch (e) {} setTimeout(function () { location.href = '../genpack/'; }, 300); return; }
+      var ref = ''; try { ref = new URL(document.referrer).pathname; } catch (e) {}
+      if (/\/genpack\/?(index\.html)?$/.test(ref) && history.length > 1) history.back(); else location.href = '../genpack/';
+    };
+    document.body.appendChild(b);
+  }
+  if (document.body) backButton(); else document.addEventListener('DOMContentLoaded', backButton);
+
   // After the form's own restore (forms restore at load + ~100 ms).
   function later() { setTimeout(runPending, 700); }
   if (document.readyState === 'complete') later();

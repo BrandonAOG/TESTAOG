@@ -346,6 +346,7 @@ function saveKey(){ try{ localStorage.setItem(K_KEY,$('apiKey').value.trim()); l
 var JOB_KEY = 'aog_genpack_job_v1';
 var job = { v:{}, src:{}, transcript:'', confirmed:false, layout:'', grounding:'Rods', kwDrawing:'', aiFlags:[], loads:[], gps:null, prop:null };
 var photos = [], survey = null;
+try{ sessionStorage.removeItem('aog_from_walkthrough'); }catch(e){}   // back here: the tool's ✕ Walkthrough AI button has done its job
 function saveJob(){ try{ job.transcript=$('transcript').value; localStorage.setItem(JOB_KEY, JSON.stringify(job)); }catch(e){} }
 function loadJob(){
   try{ var raw=localStorage.getItem(JOB_KEY); if(raw){ var j=JSON.parse(raw); if(j&&j.v) job=Object.assign(job,j); } }catch(e){}
@@ -1434,6 +1435,7 @@ function sendTo(target){
       localStorage.removeItem(FORM_KEYS[target]);
       localStorage.setItem('aog_genpack_fill', JSON.stringify({ target:target, ts:Date.now(), job:(job.v.customer||'')+(job.v.address?' · '+job.v.address:''), ops:opsFor(target) }));
     }catch(e){ setStatus('err','Couldn’t hand off to the form (storage full?).',$('pkgStatus')); return; }
+    try{ sessionStorage.setItem('aog_from_walkthrough', JSON.stringify({ target:target, ts:Date.now() })); }catch(e){}
     location.href='../'+target+'/';
   });
 }
@@ -1844,6 +1846,7 @@ async function openSitePlan(){
   if(!job.confirmed){ setStatus('err','Confirm the summary first.',out); return; }
   if(!survey){ setStatus('err','Add the survey first (📎 Survey at the top) — the site plan is drawn on it.',out); return; }
   // open the tab now (inside the tap) so the phone doesn't block it, then point it at the annotator when ready
+  try{ sessionStorage.setItem('aog_from_walkthrough', JSON.stringify({ target:'site-annotator', ts:Date.now(), tab:true })); }catch(e){}   // copied into the new tab
   var win=null; try{ win=window.open('', '_blank'); if(win) win.document.write('<p style="font:16px sans-serif;padding:24px">Building the draft site plan…</p>'); }catch(e){ win=null; }
   var v=job.v, L=sitePlanLabels(v, $('transcript').value), S=null;
   if(getKey()){

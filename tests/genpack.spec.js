@@ -1025,6 +1025,7 @@ test('draft site plan opens in the Site Annotator on the survey with the markups
   await expect(plan.locator('#aog-plan-bar')).toHaveCount(0);
   await expect(plan.locator('#toast')).toContainText('Draft site plan placed', { timeout: 10000 });
   await expect(plan.locator('#cust-addr')).toHaveValue(/1234 Example Lane/);
+  await expect(plan.locator('#aog-wt-back')).toBeVisible();                    // ✕ Walkthrough AI closes this tab
   if (process.env.SP) await plan.screenshot({ path: process.env.SP + '/siteplan.png' });
   // the hand-off is used once
   const left = await plan.evaluate(() => new Promise(res => { const rq = indexedDB.open('aog_siteplan_handoff', 1); rq.onsuccess = e => { const g = e.target.result.transaction('h').objectStore('h').get('plan'); g.onsuccess = () => res(!!g.result); }; }));
@@ -1068,4 +1069,22 @@ test('speech runs in a background worker: the page keeps responding while Whispe
   expect(r.maxGap).toBeLessThan(500);          // the page never froze (each piece blocked 1.5 s — in the worker)
   expect(r.stopped).toBe(true);
   expect(r.stopMs).toBeLessThan(3200);         // stopped mid-piece, not after it
+});
+
+test('a tool opened from Walkthrough AI has a ✕ Walkthrough AI button that goes straight back', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  await confirmJob(page);
+  await page.evaluate(() => { window.AOGConfirm = () => Promise.resolve(true); sendTo('site-visit'); });
+  await page.waitForURL(/\/site-visit\/$/);
+  const back = page.locator('#aog-wt-back');
+  await expect(back).toBeVisible();
+  await expect(back).toHaveAttribute('data-html2canvas-ignore', 'true');      // never in the form's PDF
+  await back.click();
+  await page.waitForURL(/\/genpack\/$/);
+  await expect(page.locator('#packageCard')).toBeVisible();                   // the job is still there
+  // the same form opened from the hub has no button
+  await page.goto('/site-visit/'); await page.waitForTimeout(500);
+  await expect(page.locator('#aog-wt-back')).toHaveCount(0);
 });
