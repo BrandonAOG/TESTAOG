@@ -68,6 +68,15 @@ textarea{resize:vertical;min-height:90px}
 .btnrow .btn{width:auto;flex:1 1 160px}
 .hint{font-size:12px;color:var(--text2);line-height:1.5;margin-top:8px}
 .hint a{color:var(--accent)}
+#shotTag .chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}#shotTag button{background:var(--bg3);color:var(--text);border:1px solid var(--border);border-radius:999px;padding:7px 11px;font-size:13px;cursor:pointer}#shotTag button:hover{border-color:var(--accent)}
+#shotList .ok{color:#10B981}#shotList .no{color:#F87171;font-weight:700}
+#jobsOv{position:fixed;inset:0;z-index:9000;background:rgba(0,0,0,.6);display:flex;align-items:flex-start;justify-content:center;padding:calc(12px + env(safe-area-inset-top,0px)) 12px 12px}
+#jobsBox{background:var(--bg2);border:1px solid var(--border);border-radius:14px;width:100%;max-width:560px;max-height:calc(100dvh - 24px);display:flex;flex-direction:column;box-shadow:var(--shadow)}
+#jobsBox h3{margin:0;padding:14px 16px;font-family:Orbitron,sans-serif;font-size:13px;color:var(--accent);display:flex;justify-content:space-between;align-items:center}
+#jobsList{overflow-y:auto;padding:0 12px 12px;overscroll-behavior:contain}
+.jrow{border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-top:8px;background:var(--bg3)}
+.jrow.cur{border-color:var(--accent)}.jrow b{display:block;font-size:14px}.jrow .meta{font-size:12px;color:var(--text2);margin:3px 0 8px}
+.jrow .btnrow{margin:0;gap:8px}
 details.settings summary{cursor:pointer;font-family:'Orbitron',sans-serif;font-size:11px;font-weight:700;color:var(--text2);letter-spacing:1px;text-transform:uppercase;list-style:none}
 details.settings summary::-webkit-details-marker{display:none}
 details.settings summary::before{content:'⚙ ';color:var(--accent)}
@@ -159,6 +168,7 @@ details.settings summary::before{content:'⚙ ';color:var(--accent)}
 <body>
 <div class="action-bar">
   <a class="ab-btn" href="../">🏠 HOME</a>
+  <button class="ab-btn" type="button" onclick="openJobs()">📁 JOBS</button>
   <button class="ab-btn" type="button" onclick="newJob()">↺ NEW JOB</button>
   <button class="theme-toggle-ab" id="themeBtn" onclick="toggleTheme()" title="Toggle light/dark">🌙</button>
 </div>
@@ -237,11 +247,15 @@ details.settings summary::before{content:'⚙ ';color:var(--accent)}
     <div class="hint">Say the <b>bold words</b> from the script the same way every time. Narration only? Tap 🎙. A phone can't pull speech out of a video saved earlier, so use 🎥 above, or paste a transcript.</div>
 
     <label style="margin-top:14px">Video + stills — panels (cover off), panel schedules straight on, nameplates</label>
+    <label class="btn secondary" for="cameraInput" style="margin:6px 0 8px;text-transform:none;letter-spacing:0">📷 Take a photo</label>
+    <input type="file" id="cameraInput" accept="image/*" capture="environment" hidden>
+    <div id="shotTag"></div>
     <div class="photorow" id="photoRow">
       <label class="addphoto" for="photoInput" title="Add video or photos">＋</label>
       <input type="file" id="photoInput" accept="video/*,image/*,application/pdf" multiple hidden>
     </div>
     <div class="hint" id="photoHint">Up to 24 pictures. Video is cut into still frames.</div>
+    <div class="hint" id="shotList"></div>
     <div id="liveSave"></div>
 
     <div class="btnrow">
@@ -348,7 +362,7 @@ var JOB_KEY = 'aog_genpack_job_v1';
 var job = { v:{}, src:{}, transcript:'', confirmed:false, layout:'', grounding:'Rods', kwDrawing:'', aiFlags:[], loads:[], gps:null, prop:null };
 var photos = [], survey = null;
 try{ sessionStorage.removeItem('aog_from_walkthrough'); }catch(e){}   // back here: the tool's ✕ Walkthrough AI button has done its job
-function saveJob(){ try{ job.transcript=$('transcript').value; localStorage.setItem(JOB_KEY, JSON.stringify(job)); }catch(e){} }
+function saveJob(){ try{ job.transcript=$('transcript').value; localStorage.setItem(JOB_KEY, JSON.stringify(job)); }catch(e){} scheduleJobStore(); }
 function loadJob(){
   try{ var raw=localStorage.getItem(JOB_KEY); if(raw){ var j=JSON.parse(raw); if(j&&j.v) job=Object.assign(job,j); } }catch(e){}
   $('transcript').value = job.transcript || '';
@@ -357,17 +371,104 @@ function loadJob(){
   renderGps(); renderProp();
   autoEstimate();
   if (job.confirmed) buildPackage();
+  loadJobMedia();
 }
 $('transcript').addEventListener('input', function(){ clearTimeout(window._tsT); window._tsT=setTimeout(saveJob,600); });
 function newJob(){
-  confirmBox('Start a new Walkthrough AI job? This clears the narration, pictures and summary on this device.','↺ NEW JOB','New Job').then(function(ok){
+  confirmBox('Start a new Walkthrough AI job? This one is kept under 📁 Jobs — open it again any time.','↺ NEW JOB','New Job').then(async function(ok){
     if(!ok) return;
+    clearTimeout(_jobSaveT); await storeJobNow();
     try{ localStorage.removeItem(JOB_KEY); localStorage.removeItem('aog_genpack_fill_all'); }catch(e){}
     job = { v:{}, src:{}, transcript:'', confirmed:false, layout:'', grounding:'Rods', kwDrawing:'', aiFlags:[], loads:[], gps:null, prop:null };
     photos=[]; survey=null; gpsPending=null; renderGps(); $('propBox').innerHTML=''; renderPhotos(); $('surveyName').textContent='No survey yet'; $('estName').textContent='Not pulled in yet'; $('transcript').value='';
     $('summaryCard').style.display='none'; $('packageCard').style.display='none'; setStatus(null);
     window.scrollTo({top:0,behavior:'smooth'});
   });
+}
+
+/* ---------- JOBS ----------
+   Every walk-through is kept on this phone (IndexedDB): the summary, transcript, package choices, the pictures and the
+   survey. 📁 JOBS lists them to open again or delete; ↺ NEW JOB starts a fresh one and keeps the last. */
+var JOBS_DB='aog_walkthrough_jobs', _jdb=null, _jobSaveT=null;
+function jobsDb(){ if(_jdb) return _jdb; _jdb=new Promise(function(res,rej){ try{ var rq=indexedDB.open(JOBS_DB,1);
+  rq.onupgradeneeded=function(e){ e.target.result.createObjectStore('jobs',{keyPath:'id'}); };
+  rq.onsuccess=function(e){ res(e.target.result); }; rq.onerror=function(){ _jdb=null; rej(rq.error); }; }catch(e){ _jdb=null; rej(e); } }); return _jdb; }
+function jobsTx(mode, fn){ return jobsDb().then(function(db){ return new Promise(function(res,rej){ var tx=db.transaction('jobs',mode), r=fn(tx.objectStore('jobs')), out;
+  if(r) r.onsuccess=function(){ out=r.result; }; tx.oncomplete=function(){ res(out); }; tx.onerror=function(){ rej(tx.error); }; tx.onabort=function(){ rej(tx.error); }; }); }); }
+function jobTitle(j){ var v=(j&&j.v)||{}; return [v.customer, v.address].filter(Boolean).join(' · ') || 'Untitled walk-through'; }
+function jobHasContent(){ return !!(Object.keys(job.v||{}).length || String($('transcript').value||'').trim() || photos.length || survey); }
+function scheduleJobStore(){ clearTimeout(_jobSaveT); _jobSaveT=setTimeout(storeJobNow, 700); }
+function storeJobNow(){
+  if(!jobHasContent()) return Promise.resolve();
+  if(!job.id){ job.id='j'+Date.now().toString(36)+Math.random().toString(36).slice(2,6); job.created=Date.now();
+    try{ localStorage.setItem(JOB_KEY, JSON.stringify(job)); }catch(e){}
+    try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist(); }catch(e){} }   // ask the phone not to clear it when space runs low
+  job.transcript=$('transcript').value;
+  var rec={ id:job.id, title:jobTitle(job), updated:Date.now(), created:job.created||Date.now(), confirmed:!!job.confirmed, nPhotos:photos.length, hasSurvey:!!survey,
+    job:JSON.parse(JSON.stringify(job)), photos:photos.map(function(p){ return { b64:p.b64, media:p.media, label:p.label||'', kind:p.kind||'', fromVideo:p.fromVideo||'' }; }), survey:survey||null };
+  return jobsTx('readwrite', function(st){ return st.put(rec); }).catch(function(e){
+    setStatus('err','Couldn’t save this job’s pictures on the phone ('+(e&&e.name||'storage')+') — the phone may be out of space. Delete old jobs under 📁 Jobs.'); });
+}
+function loadJobMedia(){
+  if(!job.id) return;
+  jobsTx('readonly', function(st){ return st.get(job.id); }).then(function(rec){
+    if(!rec) return;
+    if(!photos.length && rec.photos && rec.photos.length){ photos=rec.photos.map(function(p){ return { dataUrl:'data:'+(p.media||'image/jpeg')+';base64,'+p.b64, b64:p.b64, media:p.media||'image/jpeg', label:p.label, kind:p.kind, fromVideo:p.fromVideo }; }); renderPhotos(); }
+    if(!survey && rec.survey){ survey=rec.survey; $('surveyName').textContent=survey.name||'Survey'; }
+    if(job.v && Object.keys(job.v).length) renderFlags();
+  }).catch(function(){});
+}
+function fmtWhen(t){ var d=new Date(t); return d.toLocaleDateString(undefined,{month:'short',day:'numeric'})+' '+d.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}); }
+async function openJobs(){
+  clearTimeout(_jobSaveT); await storeJobNow();
+  var list=[]; try{ list=await jobsTx('readonly', function(st){ return st.getAll(); }) || []; }catch(e){}
+  list.sort(function(a,b){ return b.updated-a.updated; });
+  var ov=$('jobsOv'); if(ov) ov.remove();
+  ov=document.createElement('div'); ov.id='jobsOv'; ov.setAttribute('role','dialog'); ov.setAttribute('aria-modal','true');
+  ov.innerHTML='<div id="jobsBox"><h3><span>📁 Jobs on this phone ('+list.length+')</span><button type="button" class="btn secondary small" id="jobsClose">✕ Close</button></h3>'+
+    '<div class="hint" id="jobsUse" style="margin:-6px 16px 4px"></div><div id="jobsList">'+
+    (list.length?list.map(function(r){ var cur=r.id===job.id;
+      return '<div class="jrow'+(cur?' cur':'')+'" data-id="'+esc(r.id)+'"><b>'+esc(r.title)+(cur?' <span style="color:var(--accent);font-size:11px">· open now</span>':'')+'</b>'+
+        '<div class="meta">'+fmtWhen(r.updated)+' · 📷 '+(r.nPhotos||0)+(r.hasSurvey?' · survey':'')+(r.confirmed?' · ✓ package built':' · not confirmed')+'</div>'+
+        '<div class="btnrow">'+(cur?'':'<button type="button" class="btn small" data-open>Open</button>')+'<button type="button" class="btn secondary small" data-del>🗑 Delete</button></div></div>'; }).join('')
+      :'<div class="hint" style="padding:12px 4px">No jobs saved yet. A job is kept here as soon as you start a walk-through.</div>')+'</div></div>';
+  document.body.appendChild(ov);
+  $('jobsClose').onclick=function(){ ov.remove(); };
+  ov.addEventListener('click', function(e){ if(e.target===ov) ov.remove(); });
+  try{ if(navigator.storage && navigator.storage.estimate){ var est=await navigator.storage.estimate(); if(est && est.usage!=null) $('jobsUse').textContent='Using '+(est.usage/1e6).toFixed(0)+' MB on this phone'+(est.quota?' (room for about '+Math.max(0,Math.floor((est.quota-est.usage)/8e6))+' more jobs with pictures)':'')+'.'; } }catch(e){}
+  ov.querySelectorAll('.jrow').forEach(function(row){
+    var id=row.getAttribute('data-id'), rec=list.filter(function(r){ return r.id===id; })[0];
+    var o=row.querySelector('[data-open]'); if(o) o.onclick=function(){ try{ localStorage.setItem(JOB_KEY, JSON.stringify(rec.job)); localStorage.removeItem('aog_genpack_fill_all'); }catch(e){} location.reload(); };
+    row.querySelector('[data-del]').onclick=function(){
+      confirmBox('Delete “'+rec.title+'” and its '+(rec.nPhotos||0)+' pictures from this phone? This can’t be undone.','🗑 DELETE JOB','Delete').then(async function(ok){
+        if(!ok) return;
+        await jobsTx('readwrite', function(st){ return st.delete(id); }).catch(function(){});
+        if(id===job.id){ try{ localStorage.removeItem(JOB_KEY); }catch(e){} location.reload(); return; }
+        openJobs(); });
+    };
+  });
+}
+
+/* ---------- PHOTO CHECKLIST ----------
+   What the permit needs pictures of, checked while the tech is still on site. A picture counts from the stop it was
+   snapped at ("Panel schedule", "Gas meter"…) or from what the AI read says it shows. */
+var SHOT_NAMES={ panel:'a panel with the cover off', schedule:'the panel schedule', meter:'the meter / service', genspot:'the generator spot',
+  tank:'the LP tank or tank spot', gasmeter:'the gas meter', poolpanel:'the pool panel / equipment', nameplate:'AC and big-load nameplates' };
+var SHOT_FROM_LABEL={ 'Meter / service':'meter', 'Panel':'panel', 'Panel schedule':'schedule', 'Nameplate':'nameplate', 'Generator spot':'genspot', 'Gas meter':'gasmeter', 'Tank spot':'tank' };
+function shotsNeeded(){ var v=job.v||{}, k=['panel','schedule','meter','genspot'];
+  if(v.fuel==='lp') k.push('tank'); if(v.fuel==='ng') k.push('gasmeter'); if(v.hasPool==='yes') k.push('poolpanel'); k.push('nameplate'); return k; }
+function shotCheck(){
+  var have={}, sorted=0;
+  photos.forEach(function(p){ var k=p.kind||SHOT_FROM_LABEL[p.label]; if(k){ have[k]=1; sorted++; } });
+  var need=shotsNeeded();
+  return { need:need, have:have, missing:need.filter(function(k){ return !have[k]; }), sure: sorted>0 || !!getKey() };
+}
+function renderShotList(){
+  var el=$('shotList'); if(!el) return;
+  if(!photos.length && !(job.v && Object.keys(job.v).length)){ el.innerHTML=''; return; }
+  var c=shotCheck();
+  el.innerHTML='Pictures the permit needs: '+c.need.map(function(k){ return '<span class="'+(c.have[k]?'ok':'no')+'">'+(c.have[k]?'✓ ':'✗ ')+esc(SHOT_NAMES[k])+'</span>'; }).join(' · ')+
+    (photos.length && !c.sure ? '<br><i>Snap them at each stop while recording, or add the AI key, so they can be checked.</i>' : '');
 }
 
 /* ---------- status ---------- */
@@ -386,7 +487,7 @@ $('surveyInput').addEventListener('change', async function(e){
   try{
     if (f.type==='application/pdf') { var est=null; try{ est=await estimateFromPdf(f); }catch(x){} if(est){ applyEstimate(est, f.name); return; } var b64 = await fileB64(f); survey={kind:'pdf',name:f.name,b64:b64}; }
     else { var d=await downscale(f,2000,0.82); survey={kind:'img',name:f.name,b64:d.b64,media:d.media}; }
-    $('surveyName').textContent = f.name;
+    $('surveyName').textContent = f.name; scheduleJobStore();
   }catch(err){ setStatus('err','Couldn’t read that survey file.'); }
 });
 /* ---------- the hub's Estimate form: its draft on this device, or the data inside its PDF✎ ---------- */
@@ -438,7 +539,7 @@ $('photoInput').addEventListener('change', async function(e){
       if(f.type==='application/pdf'){
         var est2=null; try{ est2=await estimateFromPdf(f); }catch(x){}
         if(est2) applyEstimate(est2, f.name);
-        else if(!survey){ survey={kind:'pdf',name:f.name,b64:await fileB64(f)}; $('surveyName').textContent=f.name; }
+        else if(!survey){ survey={kind:'pdf',name:f.name,b64:await fileB64(f)}; $('surveyName').textContent=f.name; scheduleJobStore(); }
         else setStatus('err', f.name+' isn’t an Estimate PDF, and a survey is already added.');
       } else if(f.type.indexOf('video/')===0){
         setStatus('busy','Pulling still frames from the video…');
@@ -456,6 +557,21 @@ $('photoInput').addEventListener('change', async function(e){
   if(heard) readJob();
 });
 var videosToHear=[];
+/* 📷 Take a photo: the camera opens straight away; then one tap says what it is, so the photo checklist knows
+   without the AI key. Take as many as needed — each opens the camera again from the button. */
+$('cameraInput').addEventListener('change', async function(e){
+  var f=e.target.files&&e.target.files[0]; e.target.value=''; if(!f) return;
+  if(photos.length>=MAX_PICS){ setStatus('err','Picture limit reached ('+MAX_PICS+') — remove some first.'); return; }
+  try{ photos.push(await downscale(f,1600,0.8)); }catch(err){ setStatus('err','Couldn’t read that photo — try again.'); return; }
+  renderPhotos(); askShotTag(photos.length-1);
+});
+var SHOT_TAGS=[['panel','Panel (cover off)'],['schedule','Panel schedule'],['meter','Meter / service'],['genspot','Generator spot'],['tank','Tank / tank spot'],['gasmeter','Gas meter'],['poolpanel','Pool panel'],['nameplate','Nameplate'],['','Other']];
+function askShotTag(i){
+  var box=$('shotTag'), p=photos[i]; if(!box||!p) return;
+  box.innerHTML='<div class="hint" style="margin:0">What is this picture?</div><div class="chips">'+SHOT_TAGS.map(function(t){ return '<button type="button" data-k="'+t[0]+'">'+esc(t[1])+'</button>'; }).join('')+'</div>';
+  box.querySelectorAll('button').forEach(function(b){ b.onclick=function(){ var k=b.getAttribute('data-k'), t=SHOT_TAGS.filter(function(x){ return x[0]===k; })[0];
+    if(k){ p.kind=k; p.label=t[1]; } box.innerHTML=''; renderPhotos(); }; });
+}
 
 /* ---------- speech from a video, on the phone (genpack/speech.js) ----------
    Writes out what was said, adds it to the transcript, and — when a stop is named — takes that stop's
@@ -570,6 +686,7 @@ function renderPhotos(){
     d.querySelector('button').onclick=function(){ photos.splice(i,1); renderPhotos(); };
     row.insertBefore(d,row.querySelector('.addphoto')); });
   $('photoHint').textContent = photos.length ? photos.length+' of '+MAX_PICS+' pictures.' : 'Up to '+MAX_PICS+' pictures. Video is cut into still frames.';
+  renderShotList(); scheduleJobStore();
 }
 
 /* ---------- live narration ---------- */
@@ -865,7 +982,7 @@ function aiPrompt(){
   "the hub's Property Lookup screen (parcel, jurisdiction / city or county, zoning, flood zone, lot lines, sq ft), and contracts. Read every one of them.\n"+
   "The transcript is phone speech-to-text: words get run together or misheard (\"metermain\" = meter main, \"uber ground\" = Ufer, \"holly\" = poly). "+
   "Read it for what the estimator MEANT, and fill every field it answers even when the parser missed it (\"Already heard\" shows what the parser got).\n"+
-  "Return STRICT JSON only: {\"fields\":{key:value}, \"loads\":[load], \"flags\":[string]}.\n"+
+  "Return STRICT JSON only: {\"fields\":{key:value}, \"loads\":[load], \"shots\":[{\"picture\":n,\"kind\":k}], \"flags\":[string]}.\n"+
   "loads = every load you can read off a panel schedule, breaker label or nameplate, for the hub's NEC load calc: "+
   "{\"type\": one of "+G.LOAD_TYPES.join(' | ')+", \"name\": short label as written, \"va\": nameplate VA (or volts x amps; breaker size x volts x 0.8 only if nothing better — say so in flags), "+
   "\"volts\": 120 or 240, \"qty\": number, \"gas\": true|false, \"managed\": true if on a load-shed module, \"hp\": motor HP for pool pumps}. "+
@@ -879,6 +996,9 @@ function aiPrompt(){
   "aluminum branch wiring, split-bus / no main breaker, no open spaces, missing dead-front or knockouts. "+
   "swLoc: where the estimator says the transfer switch will go — 'at the meter' (beside / next to / under the meter, on the meter wall, or 'here' while standing at the meter), "+
   "'back-to-back with panel' (outside, on the other side of the wall from Panel A), or 'inside' (inside, next to the panel). "+
+  "shots: for each picture (numbered in the order sent, from 1), what it mainly shows — one of "+Object.keys(SHOT_NAMES).join(' | ')+" | other: "+
+  "panel = a panel with the cover off, schedule = a panel schedule / breaker directory, meter = the electric meter or meter main, genspot = where the generator goes, "+
+  "tank = an LP tank or its spot, gasmeter = the gas meter, poolpanel = a pool sub-panel or pool equipment pad, nameplate = an AC / air handler / big-load nameplate. "+
   "hasPool: 'yes' if any picture shows a pool, spa, screened pool cage, pool equipment pad (pump, filter, heater) or a pool sub-panel, or the panel schedule has a pool breaker; "+
   "'no' only if the walk-through says there is none. poolFeed: 'meter main' or 'Panel A' if you can see where the pool panel is fed from. "+
   "grounding: from the pictures at the meter / service. Ufer = the grounding electrode conductor (usually bare copper, sometimes green) comes straight out of the slab, foundation or "+
@@ -923,6 +1043,9 @@ async function aiReadWith(text, model){
   });
   (data.flags||[]).forEach(function(s){ if(typeof s==='string') job.aiFlags.push(s); });
   job.loads=(Array.isArray(data.loads)?data.loads:[]).filter(function(L){ return L && G.LOAD_TYPES.indexOf(L.type)>=0; });
+  // what each picture shows, for the photo checklist (the survey isn't counted: pictures are sent after it)
+  (Array.isArray(data.shots)?data.shots:[]).forEach(function(x){ var i=(+x.picture||0)-1; if(photos[i] && SHOT_NAMES[x.kind]) photos[i].kind=x.kind; });
+  renderShotList();
 }
 /* DOUBLE CHECK — after the full read, every required field that is still blank gets one short, focused question:
    "the transcript says this somewhere? quote it." A filled answer must come with the words it came from, and
@@ -1015,6 +1138,7 @@ function summaryFlags(){
   var out=[], v=job.v;
   G.REQUIRED.forEach(function(k){ if(isBlank(v[k])){ var f=G.FIELDS.filter(function(x){return x.key===k;})[0]; out.push({cls:'bad',t:'Missing: '+f.label}); } });
   if((photos.length||survey) && !getKey()) out.push({cls:'bad',t:'Pictures and the survey aren’t read without an AI key — add it under ⚙ AI setup, then tap ✨ Read again.'});
+  var sh=shotCheck(); if(sh.missing.length) out.push({cls:'bad',t:'📷 '+(photos.length?(sh.sure?'No picture of: ':'Pictures can’t be sorted without the AI key — make sure you have: '):'No pictures yet — you need: ')+sh.missing.map(function(k){ return SHOT_NAMES[k]; }).join(', ')+'. Take them before you leave.'});
   var ai=Object.keys(job.src).filter(function(k){return job.src[k]==='ai';});
   if(ai.length) out.push({cls:'ai',t:ai.length+' value'+(ai.length>1?'s were':' was')+' read by AI from the survey or pictures — check the blue rows.'});
   job.aiFlags.forEach(function(s){ out.push({cls:'ai',t:s}); });
