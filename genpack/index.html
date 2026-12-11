@@ -372,6 +372,7 @@ function loadJob(){
   autoEstimate();
   if (job.confirmed) buildPackage();
   loadJobMedia();
+  setTimeout(pruneJobs, 3000);   // after the page is up
 }
 $('transcript').addEventListener('input', function(){ clearTimeout(window._tsT); window._tsT=setTimeout(saveJob,600); });
 function newJob(){
@@ -418,6 +419,25 @@ function loadJobMedia(){
     if(job.v && Object.keys(job.v).length) renderFlags();
   }).catch(function(){});
 }
+/* KEEP THE PHONE TIDY — the techs run the hub from the Home Screen, so nothing is cleared by the phone itself.
+   A job not touched for 20 days keeps its summary, transcript and package choices (tiny) but drops its pictures and
+   survey (the big part); after a year the job is removed. The job that's open is never touched. */
+var JOB_SLIM_DAYS=20, JOB_KEEP_DAYS=365;
+function pruneJobs(){
+  var now=Date.now(), day=864e5;
+  return jobsTx('readonly', function(st){ return st.getAll(); }).then(function(list){
+    var drop=[], slim=[];
+    (list||[]).forEach(function(r){
+      if(!r || r.id===job.id) return;
+      var age=now-(r.updated||r.created||now);
+      if(age>JOB_KEEP_DAYS*day) drop.push(r.id);
+      else if(age>JOB_SLIM_DAYS*day && ((r.photos&&r.photos.length)||r.survey)){
+        r.nPhotosWas=(r.photos||[]).length; r.photos=[]; r.survey=null; r.nPhotos=0; r.hasSurvey=false; r.slimmed=now; slim.push(r); }
+    });
+    if(!drop.length && !slim.length) return;
+    return jobsTx('readwrite', function(st){ drop.forEach(function(id){ st.delete(id); }); slim.forEach(function(r){ st.put(r); }); });
+  }).catch(function(){});
+}
 function fmtWhen(t){ var d=new Date(t); return d.toLocaleDateString(undefined,{month:'short',day:'numeric'})+' '+d.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}); }
 async function openJobs(){
   clearTimeout(_jobSaveT); await storeJobNow();
@@ -426,10 +446,10 @@ async function openJobs(){
   var ov=$('jobsOv'); if(ov) ov.remove();
   ov=document.createElement('div'); ov.id='jobsOv'; ov.setAttribute('role','dialog'); ov.setAttribute('aria-modal','true');
   ov.innerHTML='<div id="jobsBox"><h3><span>📁 Jobs on this phone ('+list.length+')</span><button type="button" class="btn secondary small" id="jobsClose">✕ Close</button></h3>'+
-    '<div class="hint" id="jobsUse" style="margin:-6px 16px 4px"></div><div id="jobsList">'+
+    '<div class="hint" style="margin:-6px 16px 0">Pictures and the survey are cleared from jobs not opened for '+JOB_SLIM_DAYS+' days (the summary stays); jobs go after a year. Build the Package PDF before then.</div><div class="hint" id="jobsUse" style="margin:2px 16px 4px"></div><div id="jobsList">'+
     (list.length?list.map(function(r){ var cur=r.id===job.id;
       return '<div class="jrow'+(cur?' cur':'')+'" data-id="'+esc(r.id)+'"><b>'+esc(r.title)+(cur?' <span style="color:var(--accent);font-size:11px">· open now</span>':'')+'</b>'+
-        '<div class="meta">'+fmtWhen(r.updated)+' · 📷 '+(r.nPhotos||0)+(r.hasSurvey?' · survey':'')+(r.confirmed?' · ✓ package built':' · not confirmed')+'</div>'+
+        '<div class="meta">'+fmtWhen(r.updated)+' · '+(r.slimmed?'pictures cleared after '+JOB_SLIM_DAYS+' days':'📷 '+(r.nPhotos||0)+(r.hasSurvey?' · survey':''))+(r.confirmed?' · ✓ package built':' · not confirmed')+'</div>'+
         '<div class="btnrow">'+(cur?'':'<button type="button" class="btn small" data-open>Open</button>')+'<button type="button" class="btn secondary small" data-del>🗑 Delete</button></div></div>'; }).join('')
       :'<div class="hint" style="padding:12px 4px">No jobs saved yet. A job is kept here as soon as you start a walk-through.</div>')+'</div></div>';
   document.body.appendChild(ov);

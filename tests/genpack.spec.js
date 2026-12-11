@@ -1249,3 +1249,29 @@ test('photo checklist: with the AI key, the AI read says what each picture shows
   await expect(page.locator('#shotList')).toContainText('✓ the generator spot');
   await expect(page.locator('#flagList')).toContainText('📷 No picture of: a panel with the cover off, the panel schedule');
 });
+
+test('📁 Jobs tidy themselves: pictures go after 20 days untouched (the summary stays), the job after a year, the open job never', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  const day = 864e5, now = Date.now(), pic = [{ b64: 'AAAA', media: 'image/jpeg', label: 'Panel' }];
+  await page.evaluate(async ([day, now, pic]) => {
+    const recs = [
+      { id: 'recent', title: 'Recent', updated: now - 6 * day, photos: pic, nPhotos: 1, job: { v: { customer: 'Recent' } } },
+      { id: 'old', title: 'Old', updated: now - 25 * day, photos: pic, nPhotos: 1, survey: { kind: 'pdf', b64: 'AA' }, hasSurvey: true, confirmed: true, job: { v: { customer: 'Old' } } },
+      { id: 'ancient', title: 'Ancient', updated: now - 400 * day, photos: [], nPhotos: 0, job: { v: { customer: 'Ancient' } } } ];
+    await new Promise(r => { const q = indexedDB.deleteDatabase('aog_walkthrough_jobs'); q.onsuccess = q.onerror = q.onblocked = () => r(); });
+    await new Promise((res, rej) => { const rq = indexedDB.open('aog_walkthrough_jobs', 1); rq.onupgradeneeded = e => e.target.result.createObjectStore('jobs', { keyPath: 'id' });
+      rq.onsuccess = e => { const db = e.target.result, tx = db.transaction('jobs', 'readwrite'); recs.forEach(r => tx.objectStore('jobs').put(r)); tx.oncomplete = () => { db.close(); res(); }; tx.onerror = rej; }; });
+  }, [day, now, pic]);
+  await page.reload(); await page.waitForTimeout(800);
+  await page.evaluate(() => pruneJobs());
+  const all = await page.evaluate(() => jobsTx('readonly', st => st.getAll()));
+  const by = Object.fromEntries(all.map(r => [r.id, r]));
+  expect(by.ancient).toBeUndefined();                       // a year old: gone
+  expect(by.recent.photos.length).toBe(1);                  // last week: untouched
+  expect(by.old.photos.length).toBe(0);                     // 25 days: pictures and survey cleared…
+  expect(by.old.survey).toBeNull();
+  expect(by.old.job.v.customer).toBe('Old');                // …the job itself stays
+  await page.click('text=📁 JOBS');
+  await expect(page.locator('#jobsList')).toContainText('pictures cleared after 20 days');
+});
