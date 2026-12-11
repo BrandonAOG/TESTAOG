@@ -1211,6 +1211,7 @@ function aiPrompt(){
   "tank = an LP tank or its spot, gasmeter = the gas meter, poolpanel = a pool sub-panel or pool equipment pad, nameplate = an AC / air handler / big-load nameplate. "+
   "tankPlace: 'UG' when a picture shows a buried tank — only a round dome / lid sticks out of the lawn or a bed — 'AG' when the whole tank sits above ground; tankNew 'existing' if it's already there. "+
   "hasPool: 'yes' if any picture shows a pool, spa, screened pool cage, pool equipment pad (pump, filter, heater) or a pool sub-panel, or the panel schedule has a pool breaker; "+
+  "a pool drawn on the SURVEY counts only when it is existing — not an 'optional' / 'proposed' / 'future' pool area. "+
   "'no' only if the walk-through says there is none. poolFeed: 'meter main' or 'Panel A' if you can see where the pool panel is fed from. "+
   "grounding: from the pictures at the meter / service. Ufer = the grounding electrode conductor (usually bare copper, sometimes green) comes straight out of the slab, foundation or "+
   "stucco at the base of the wall near the meter with no rod in sight (often a stub through a plastic sleeve or a small box). Rods = the conductor goes down into the dirt to a ground rod, "+
@@ -1459,6 +1460,16 @@ function isBlank(x){ return x===undefined||x===null||String(x).trim()===''; }
 /* GAS METER SIZE — natural gas only: the generator at full load plus the gas appliances, against the meter's rating
    (read off the meter's badge, or said). Appliance Btu comes from their nameplates when the AI read one, otherwise
    from the sheet's estimates. Information only: the sheet's meter-capacity row (116) is still Draft. */
+/* POOL WITH NOTHING ON THE SCHEDULES — "Pool: yes" adds a whole pool panel to the load calc (the Load Calc's
+   pool panel: pump, light, blower and an electric heater — about 10.6 kVA). When the panel schedules were read and
+   none of them has a pool breaker, pool panel or pool load, say where the "yes" came from so it can be checked. */
+function poolNotOnSchedule(){
+  var v=job.v; if(v.hasPool!=='yes' || !(job.panels||[]).length) return '';
+  var onSched=(job.panels||[]).some(function(pn){ return pn.circuits.some(function(c){ return cktLink(c).key==='pool' || /pool|\bspa\b/i.test(c.label||''); }); });
+  if(onSched || (job.loads||[]).some(function(L){ return /^pool|^spa_/.test(L.type); })) return '';
+  var from={heard:'the walk-through',ai:'the AI reading the pictures / survey',estimate:'the Estimate',typed:'you',lookup:'Property Lookup',schedule:'the panel schedule'}[job.src.hasPool]||'the summary';
+  return 'Pool is “yes” (from '+from+'), but no pool breaker or pool panel is on the panel schedules — the load calc adds a whole pool panel (about 10.6 kVA with an electric pool heater). If there’s no pool on this service, set Pool to “no” on the summary; if there is, snap its panel or equipment.';
+}
 function gasMeterNeed(){
   var v=job.v, gen=0, apps=[];
   try{ gen=G.fullLoadBtu(v)||0; }catch(e){}
@@ -1489,6 +1500,7 @@ function summaryFlags(){
   var gm=gasMeterCheck(); if(gm) out.push(gm);
   var rt=photos.map(function(p,i){ return p.retake ? 'picture '+(i+1)+(p.label?' ('+p.label+')':'')+' — '+p.retake : ''; }).filter(Boolean);
   if(rt.length) out.push({cls:'bad',t:'📷 Retake: '+rt.join('; ')+'.'});
+  var pn=poolNotOnSchedule(); if(pn) out.push({cls:'bad',t:pn});
   var si=schedIssues(); if(si.length) out.push({cls:'bad',t:'Panel schedule: '+si.length+' thing'+(si.length>1?'s':'')+' to check against the load calc — see the panel schedule below.'});
   var pr=job.prop&&job.prop.f;
   if(pr && pr.floodZone && !isBlank(v.floodZone) && job.src.floodZone!=='lookup' && String(v.floodZone).split(/\s/)[0].toUpperCase()!==String(pr.floodZone).split(/\s/)[0].toUpperCase())

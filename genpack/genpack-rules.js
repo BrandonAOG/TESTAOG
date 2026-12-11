@@ -394,7 +394,9 @@
     if (/\b(?:propane |lp |gas )?tank\b[^.]*\b(?:under ?ground|buried|dome|lid|in the ground)\b|\b(?:under ?ground|buried|in[- ]ground) (?:propane |lp )?tank\b/.test(t)) fill('tankPlace', 'UG'); else if (/\babove[- ]?ground (?:propane |lp )?tank\b/.test(t)) fill('tankPlace', 'AG');
     if ((r = m(/\b(\d+(?:\.\d+)?)\s*(?:feet|foot|ft)\s+(?:away )?from (?:the |a )?door/))) fill('doorFt', +r[1]);
     if (/\b(?:no |don'?t see (?:a |any )?|doesn'?t have (?:a )?|there'?s no |there is no )pool\b/.test(t)) fill('hasPool', 'no');
-    if (/\bpool\b/.test(t) && v.hasPool !== 'no') {
+    // "pool" heard as a thing, not "pull" misheard ("pool the wire", "pool a permit") or a carpool
+    var poolSaid = /\bpool\b(?!\s+(?:the|a|it|wire|wires|permit|in|out|up|through|back)\b)/.test(t.replace(/\bcar ?pool\b/g, ''));
+    if (poolSaid && v.hasPool !== 'no') {
       fill('hasPool', 'yes');
       if (/(?:not|n't|won't) (?:be )?back(?:ing)? ?up (?:the )?pool|pool (?:is |will be )?not (?:being )?backed/.test(t)) fill('managedLoads', 'pool not backed up');
       var ps = (t.match(/[^.]*\bpool\b[^.]*/g) || []).join(' ');

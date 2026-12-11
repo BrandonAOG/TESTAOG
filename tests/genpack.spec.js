@@ -1064,6 +1064,13 @@ test('draft site plan opens in the Site Annotator on the survey with the markups
   await expect(plan.locator('#toast')).toContainText('Draft site plan placed', { timeout: 10000 });
   await expect(plan.locator('#cust-addr')).toHaveValue(/1234 Example Lane/);
   await expect(plan.locator('#aog-wt-back')).toBeVisible();                    // ✕ Walkthrough AI closes this tab
+  // the notes have a box (gray border) wide enough for the PDF's Helvetica, and the export stays vector
+  const st = await plan.evaluate(() => window._aogExportState());
+  expect(st.vec).toBe(true); expect(st.moved).toBe(false);
+  const fits = await plan.evaluate(notes => notes.map(n => { const c = document.createElement('canvas').getContext('2d'); c.font = n.fs + 'px Helvetica, Arial, sans-serif';
+    const lw = Math.max(...String(n.text).split('\n').map(l => c.measureText(l).width)); return { fit: n.w > lw, border: n.border, bw: n.bw }; }), st.notes);
+  expect(fits.length).toBeGreaterThan(0);
+  for (const f of fits) { expect(f.fit).toBe(true); expect(f.bw).toBeGreaterThanOrEqual(1); expect(f.border).not.toMatch(/^#?(ff0000|d32f2f|e53935)$/i); }
   if (process.env.SP) await plan.screenshot({ path: process.env.SP + '/siteplan.png' });
   // the hand-off is used once
   const left = await plan.evaluate(() => new Promise(res => { const rq = indexedDB.open('aog_siteplan_handoff', 1); rq.onsuccess = e => { const g = e.target.result.transaction('h').objectStore('h').get('plan'); g.onsuccess = () => res(!!g.result); }; }));
@@ -1703,4 +1710,93 @@ test('cooking ratings and gas by the breaker: range 8,500 VA, oven 5,000 VA, coo
   expect([r.vwh, r.vrange, r.vdry]).toEqual(['gas', 'gas', 'electric']);   // what was said is kept…
   expect(r.iss).toContain('The summary says electric dryer, but ckt 11');   // …and flagged
   expect(r.tags[0]).toContain('gas'); expect(r.tags[4]).toContain('Warming drawer');
+});
+
+
+test('pool: "yes" with no pool on the read schedules is flagged with where it came from; "pull the wire" is not a pool', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  const heard = await page.evaluate(() => [G.parseScript('We will pool the wire through the attic.').v.hasPool || '', G.parseScript('There is a pool out back with a pool pump.').v.hasPool || '']);
+  expect(heard).toEqual(['', 'yes']);
+  const r = await page.evaluate(() => {
+    job.v = { hasPool: 'yes' }; job.src = { hasPool: 'ai' }; job.loads = [];
+    job.panels = [{ name: 'Panel A', circuits: [{ ckt: '1', label: 'LIGHTS', poles: 1 }] }];
+    const a = poolNotOnSchedule();
+    job.panels[0].circuits.push({ ckt: '2,4', label: 'POOL PANEL', poles: 2 }); const b = poolNotOnSchedule();
+    job.panels = []; const c = poolNotOnSchedule();
+    return [a, b, c];
+  });
+  expect(r[0]).toContain('from the AI reading the pictures / survey');
+  expect(r[0]).toContain('set Pool to “no”');
+  expect(r[1]).toBe(''); expect(r[2]).toBe('');      // a pool breaker on the schedule, or no schedule read: no flag
+});
+
+test('erasing the survey’s own highlight (a PDF annotation) keeps the site plan export vector', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  test.setTimeout(150000);
+  await useLocalLibs(page.context());
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  await confirmJob(page);
+  // a survey with an Ink highlight annotation on it, like a surveyor's marked-up fence line
+  await page.evaluate(async () => {
+    const d = await PDFLib.PDFDocument.create(); const pg = d.addPage([612, 792]);
+    pg.drawRectangle({ x: 100, y: 120, width: 400, height: 500, borderWidth: 1.2, borderColor: PDFLib.rgb(0, 0, 0), color: PDFLib.rgb(1, 1, 1) });
+    const ink = d.context.obj({ Type: 'Annot', Subtype: 'Ink', Rect: [140, 280, 320, 420], C: [1, 1, 0], IT: 'InkHighlight', BS: { W: 8 }, InkList: [[150, 300, 300, 300, 300, 410]] });
+    pg.node.set(PDFLib.PDFName.of('Annots'), d.context.obj([d.context.register(ink)]));
+    const b = await d.save(); let s = ''; b.forEach(c => s += String.fromCharCode(c));
+    survey = { kind: 'pdf', name: 'survey.pdf', b64: btoa(s) }; localStorage.setItem('aog_anthropic_key', 'sk-ant-test');
+  });
+  await page.route(/api\.anthropic\.com\/v1\/messages/, r => r.fulfill({ status: 200, contentType: 'application/json',
+    body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ genBox: [0.03, 0.75], tankBox: [0.55, 0.05] }) }] }) }));
+  const [plan] = await Promise.all([page.context().waitForEvent('page'), page.click('text=🗺️ Draft site plan')]);
+  await plan.waitForURL(/site-annotator\/\?walkthrough=plan/);
+  await expect(plan.locator('#aog-plan-ask')).toContainText('Tap the generator', { timeout: 30000 });
+  const before = await plan.evaluate(() => window._aogExportState());
+  expect(before.pensAnnot).toBeGreaterThan(0);
+  expect(await plan.evaluate(() => window._aogEraseAnnotStrokes())).toBeGreaterThan(0);
+  const after = await plan.evaluate(() => window._aogExportState());
+  expect(after.del).toBe(false);          // erasing an annotation isn't "deleted page content"…
+  expect(after.moved).toBe(false);        // …so the PDF stays vector instead of a flattened picture
+  // and the exported PDF doesn't carry the erased highlight
+  plan.on('dialog', d => d.accept());
+  await plan.evaluate(() => { window.showSaveFilePicker = undefined; window.__blobs = []; const oc = URL.createObjectURL; URL.createObjectURL = function (o) { if (o instanceof Blob) window.__blobs.push(o); return oc.apply(this, arguments); }; HTMLAnchorElement.prototype.click = function () {}; });
+  await plan.evaluate(() => document.getElementById('btn-pdf').click());
+  let got = null; for (let i = 0; i < 80 && !got; i++) { await plan.waitForTimeout(500); got = await plan.evaluate(async () => { const b = window.__blobs.filter(b => /pdf/.test(b.type)).pop(); return b ? Array.from(new Uint8Array(await b.arrayBuffer())) : null; }); }
+  expect(got).not.toBeNull();
+  const kinds = await page.evaluate(async bytes => { const d = await PDFLib.PDFDocument.load(new Uint8Array(bytes)); const a = d.getPages()[0].node.Annots(); const out = [];
+    if (a) for (let i = 0; i < a.size(); i++) out.push(String(a.lookup(i).get(PDFLib.PDFName.of('Subtype')))); return out; }, got);
+  expect(kinds).not.toContain('/Ink');
+});
+
+
+test('after the draft site plan, a refresh brings it back with ⚡ Restore (address, notes, labels) and the export stays vector', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  test.setTimeout(150000);
+  await useLocalLibs(page.context());
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  await confirmJob(page);
+  await page.evaluate(async () => { const d = await PDFLib.PDFDocument.create(); const pg = d.addPage([612, 792]);
+    pg.drawRectangle({ x: 100, y: 120, width: 400, height: 500, borderWidth: 1.2, borderColor: PDFLib.rgb(0, 0, 0), color: PDFLib.rgb(1, 1, 1) });
+    const b = await d.save(); let s = ''; b.forEach(c => s += String.fromCharCode(c)); survey = { kind: 'pdf', name: 'survey.pdf', b64: btoa(s) }; localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); });
+  await page.route(/api\.anthropic\.com\/v1\/messages/, r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ genBox: [0.03, 0.75], tankBox: [0.55, 0.05] }) }] }) }));
+  const [plan] = await Promise.all([page.context().waitForEvent('page'), page.click('text=🗺️ Draft site plan')]);
+  plan.on('dialog', d => d.accept());
+  await plan.waitForURL(/site-annotator\/\?walkthrough=plan/);
+  const bar = plan.locator('#aog-plan-ask');
+  await expect(bar).toContainText('Tap the generator', { timeout: 30000 });
+  expect(plan.url()).not.toContain('walkthrough=plan');                 // used once: a refresh is a normal refresh
+  const box = await plan.locator('#viewport').boundingBox();
+  const tap = (fx, fy) => plan.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
+  await tap(0.45, 0.45); await tap(0.55, 0.6); await tap(0.5, 0.3); await tap(0.45, 0.35);
+  await plan.click('#aog-plan-done');
+  await expect(plan.locator('#toast')).toContainText('Draft site plan placed', { timeout: 10000 });
+  const s0 = await plan.evaluate(() => { const s = window._aogExportState(); return [s.text, s.notes.length, document.getElementById('cust-addr').value]; });
+  await plan.waitForTimeout(4000);                                         // the autosave (2.5 s after the last change)
+  await plan.reload();
+  await expect(plan.locator('#restore-dlg')).toBeVisible({ timeout: 15000 });
+  await plan.click('#restore-yes');
+  await expect.poll(() => plan.evaluate(() => { const s = window._aogExportState(); return [s.text, s.notes && s.notes.length, document.getElementById('cust-addr').value]; }), { timeout: 20000 }).toEqual(s0);
+  expect(await plan.evaluate(() => window._aogExportState().vec)).toBe(true);
 });
