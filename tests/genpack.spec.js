@@ -1504,7 +1504,9 @@ test('uploaded pictures are sorted by the AI as soon as they are added, so the p
   test.skip(test.info().project.name !== 'desktop', 'one run is enough');
   await page.addInitScript(() => { if (window.top !== window) return; try { localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); localStorage.removeItem('aog_genpack_job_v1'); } catch (e) {} });
   let asked = 0, calls = 0;
-  await page.route(/api\.anthropic\.com\/v1\/messages/, r => { calls++; const b = JSON.parse(r.request().postData()); asked = b.messages[0].content.filter(c => c.type === 'image').length;
+  await page.route(/api\.anthropic\.com\/v1\/messages/, r => { const b = JSON.parse(r.request().postData());
+    if (/writing that matters is readable/.test(JSON.stringify(b.messages[0].content))) return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: '{}' }] }) });
+    calls++; asked = b.messages[0].content.filter(c => c.type === 'image').length;
     return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ 1: ['genspot'], 2: ['schedule'], 3: ['schedule', 'panel'], 4: ['nameplate'] }) }] }) }); });
   expect(await open(page, '/genpack/')).toEqual([]);
   const png = await page.evaluate(async () => { const out = []; for (const c of ['#4a7', '#eee', '#ddd', '#888']) { const cv = document.createElement('canvas'); cv.width = 320; cv.height = 240; const g = cv.getContext('2d'); g.fillStyle = c; g.fillRect(0, 0, 320, 240); out.push(cv.toDataURL('image/jpeg').split(',')[1]); } return out; });
@@ -1537,6 +1539,7 @@ test('panel schedules get their own AI call; the real Panel A / Square D schedul
     let out;
     if (typeof ct === 'string') return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: '{"fields":{}}' }] }) });
     if (/For each picture, list/.test(txt)) { seen.push('sort'); out = { 1: ['genspot'], 2: ['schedule'], 3: ['schedule'], 4: ['meter'] }; }
+    else if (/writing that matters is readable/.test(txt)) { seen.push('zoomcheck:' + b.messages[0].content.filter(c => c.type === 'image').length); out = { 1: null, 2: null, 3: null }; }
     else if (/Write out every panel schedule/.test(txt)) { seen.push('panels:' + b.messages[0].content.filter(c => c.type === 'image').length + ':' + b.max_tokens); out = { panels, loads: schedLoads }; }
     else { seen.push('read:' + (/panel schedules — they are written out separately/.test(txt) ? 'told' : 'not told') + ':' + b.max_tokens); out = { fields: { ahu1: '4 ton / 10 kW', ahu2: '3 ton / 8 kW' }, loads: [{ type: 'wh', name: 'Water heater', va: 4500, from: 'nameplate' }], panels: [], flags: [] }; }
     return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(out) }] }) }); });
@@ -1548,7 +1551,7 @@ test('panel schedules get their own AI call; the real Panel A / Square D schedul
   await page.click('#readBtn');
   await expect(page.locator('#schedBox')).toContainText('Panel schedule — Panel A', { timeout: 15000 });
   await expect(page.locator('#schedBox')).toContainText('Panel schedule — Panel 2');
-  expect(seen).toEqual(['sort', 'read:told:6000', 'panels:2:8000']);              // only the two schedules go to the schedule call
+  expect(seen).toEqual(['sort', 'zoomcheck:9', 'read:told:6000', 'panels:6:8000']);   // only the two schedules go to the schedule call, each whole + zoomed halves
   const keys = await page.evaluate(() => Object.fromEntries(job.panels.flatMap(pn => pn.circuits.map(c => [pn.name + ' ' + c.ckt, cktLink(c).key + (cktLink(c).role ? ' ' + cktLink(c).role : '')]))));
   expect(keys['Panel A 26,28']).toBe('ac:1 condenser');
   expect(keys['Panel A 31,33']).toBe('ac:1 air handler');
@@ -1596,14 +1599,18 @@ test('nameplates: AC size is decoded from the model number into AHU 1/2, an unre
 test('retake: a picture whose writing can’t be read is marked RETAKE on site', async ({ page }) => {
   test.skip(test.info().project.name !== 'desktop', 'one run is enough');
   await page.addInitScript(() => { if (window.top !== window) return; try { localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); localStorage.removeItem('aog_genpack_job_v1'); } catch (e) {} });
-  await page.route(/api\.anthropic\.com\/v1\/messages/, r => r.fulfill({ status: 200, contentType: 'application/json',
-    body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ 1: { kinds: ['schedule'], retake: 'bottom half of the schedule cut off' }, 2: { kinds: ['meter'], retake: null } }) }] }) }));
+  let zoomImgs = 0;
+  await page.route(/api\.anthropic\.com\/v1\/messages/, r => { const b = JSON.parse(r.request().postData()); const txt = b.messages[0].content.filter(c => c.type === 'text').map(c => c.text).join(' ');
+    const out = /writing that matters is readable/.test(txt) ? (zoomImgs = b.messages[0].content.filter(c => c.type === 'image').length, { 1: 'bottom half of the schedule cut off', 2: null })
+      : { 1: { kinds: ['schedule'] }, 2: { kinds: ['meter'] } };
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(out) }] }) }); });
   expect(await open(page, '/genpack/')).toEqual([]);
   const png = await page.evaluate(() => { const cv = document.createElement('canvas'); cv.width = 200; cv.height = 150; cv.getContext('2d').fillRect(0, 0, 50, 50); return cv.toDataURL('image/jpeg').split(',')[1]; });
   await page.setInputFiles('#photoInput', [0, 1].map(i => ({ name: 'p' + i + '.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(png, 'base64') })));
   await expect(page.locator('#shotList')).toContainText('Retake picture 1 (Panel schedule): bottom half of the schedule cut off', { timeout: 15000 });
   await expect(page.locator('#photoRow .thumb .rt')).toHaveCount(1);
   expect(await page.evaluate(() => [photos[0].kind, photos[1].kind])).toEqual(['schedule', 'meter']);
+  expect(zoomImgs).toBe(6);                                   // each picture whole + top half + bottom half, zoomed in
 });
 
 test('gas meter: natural gas load against the meter’s rating is flagged on the summary', async ({ page }) => {
