@@ -1415,6 +1415,8 @@
   // Loads read off panel schedules / nameplates (AI) → the Load Calc's own rows.
   var LC_APPL = ['wh', 'ref', 'frz', 'dw', 'disp', 'rh', 'mw', 'ice', 'mini', 'comp', 'car', 'golf', 'wine', 'jac', 'shut', 'soft', 'sept', 'irr', 'well', 'fpump', 'elev', 'gdo', 'dehum', 'lift', 'htub', 'gate', 'cvac', 'land'];
   var LOAD_TYPES = LC_APPL.concat(['range', 'cooktop', 'oven', 'dryer', 'pool_pump', 'pool_heater', 'spa_heater', 'other']);
+  // Cooking with no nameplate rating (Brandon, 2026-12-11): wall oven 5,000 VA, cooktop 6,000 VA, range 8,500 VA.
+  var COOK_VA = { oven: 5000, cooktop: 6000, range: 8500 };
   function loadOps(loads) {
     var o = [], cook = { range: 0, cooktop: 0, oven: 0 };
     (loads || []).forEach(function (L) {
@@ -1429,9 +1431,9 @@
       } else if (t === 'range' || t === 'cooktop' || t === 'oven') {
         cook[t]++;
         if (t === 'range' && cook.range === 1) {
-          o.push({ id: 'qty_range_1', val: String(qty), label: lbl }); if (va) o.push({ id: 'va_range_1', val: String(Math.round(va)), label: lbl });
+          o.push({ id: 'qty_range_1', val: String(qty), label: lbl }); if (va || !L.gas) o.push({ id: 'va_range_1', val: String(Math.round(va || COOK_VA.range)), label: lbl });
           o.push({ id: 'gas_range_1', check: !!L.gas, label: lbl });
-        } else o.push({ call: 'addCookItem', args: [t, !!L.gas, va ? Math.round(va) : (L.gas ? 0 : 8000), qty], label: lbl });
+        } else o.push({ call: 'addCookItem', args: [t, !!L.gas, va ? Math.round(va) : (L.gas ? 0 : COOK_VA[t]), qty], label: lbl });
       } else if (t === 'dryer') {
         o.push({ id: 'gas_dry1', check: !!L.gas, label: lbl }); if (va && !L.gas) o.push({ id: 'va_dry1', val: String(Math.round(va)), label: lbl });
         if (qty !== 1) o.push({ id: 'qty_dry1', val: String(qty), label: lbl });

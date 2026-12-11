@@ -1257,6 +1257,28 @@ function takeNameplates(list){
   });
 }
 function tonsKwOf(s){ var t=/(\d+(?:\.\d+)?)\s*ton/i.exec(s||''), k=/(\d+(?:\.\d+)?)\s*kw/i.exec(s||''); return { t:t?+t[1]:null, k:k?+k[1]:null }; }
+/* WARMING DRAWER (Brandon, 2026-12-11): an "OVEN" (or range / cooktop) on a SINGLE-POLE breaker is 120 V — it can't
+   be an 8 kW wall oven. It is counted as a warming drawer, 1,000 VA at 120 V (most run 450–1,000 W). */
+var WARMING_VA=1000;
+function oneLeg(c){ return c && (c.poles===1 || (!c.poles && cktNums(c.ckt).length===1)); }
+function oneLegCooking(c){ return oneLeg(c) && /oven/i.test(c.label||'') && !/range|stove|cook/i.test(c.label||''); }
+/* GAS BY THE BREAKER (Brandon, 2026-12-11): a water heater, dryer, cooktop or range on a SINGLE-POLE breaker is gas —
+   the 120 V circuit only runs its igniter / controls. It's counted as gas in the load calc (and the gas line), and a
+   walk-through that said "electric" is flagged. */
+var GAS_FIELD={ wh:'waterHeater', dryer:'dryer', cooktop:'range', range:'range' };
+function oneLegGas(c){ return oneLeg(c) && /water ?heater|\bw\/?h\b|\bhwh\b|dryer|cook ?top|range|stove/i.test(c.label||'') ? (/dryer/i.test(c.label)?'dryer':/cook/i.test(c.label)?'cooktop':/range|stove/i.test(c.label)?'range':'wh') : ''; }
+function cktOfLoad(L){ var c=null; (job.panels||[]).forEach(function(x){ if(L.panel && x.name!==L.panel) return; x.circuits.forEach(function(k){ if(!c && L.ckt && sameCkt(k.ckt, L.ckt)) c=k; }); }); return c; }
+function gasByBreaker(L){
+  if(!GAS_FIELD[L.type]) return;
+  var c=cktOfLoad(L); if(!(c ? oneLeg(c) : (L.ckt && cktNums(L.ckt).length===1))) return;
+  L.gas=true; L.va=0; L.note='single-pole breaker — gas';
+  var f=GAS_FIELD[L.type]; if(isBlank(job.v[f])){ job.v[f]='gas'; job.src[f]='schedule'; }
+}
+function warmingDrawer(L){
+  if(L.type!=='oven') return;
+  var c=cktOfLoad(L);
+  if(c ? oneLegCooking(c) : (L.ckt && cktNums(L.ckt).length===1)){ L.type='other'; L.name='Warming drawer'; L.va=WARMING_VA; L.volts=120; L.gas=false; L.note='single-pole “'+(c?c.label:'oven')+'” circuit'; }
+}
 function normPanels(list){
   return (Array.isArray(list)?list:[]).filter(function(pn){ return pn && Array.isArray(pn.circuits) && pn.circuits.length; })
     .map(function(pn){ return { name:String(pn.name||'Panel'), main:pn.main?String(pn.main):'', brand:pn.brand?String(pn.brand):'', spaces:+pn.spaces||null,
@@ -1285,6 +1307,8 @@ async function aiReadPanels(model){
     'Set "feeds": true on a breaker feeding another panel; "gen": true on a GENERATOR / inlet / interlock breaker. '+
     'loads: each appliance once (a 2-pole breaker is one load); codes wh water heater, ref refrigerator (a garage fridge is another ref), frz freezer, dw dishwasher, disp disposal, rh range hood, mw microwave, ice ice maker, '+
     'wine wine cooler, gdo garage door, land landscape lighting, car EV charger, well well pump, irr irrigation, range, cooktop, oven (wall oven), dryer, pool_pump, htub hot tub; anything else rated → other. '+
+    'A single-pole (120 V) OVEN circuit is not a wall oven — it is a warming drawer: type other, name "Warming drawer", va 1000, volts 120. '+
+    'A WATER HEATER, DRYER, COOKTOP or RANGE on a single-pole breaker is GAS (the circuit only runs the igniter): gas true. '+
     'Leave OUT: ACs and air handlers, lights, receptacles, bedrooms, baths, smoke detectors, surge protectors, washer / laundry, attic, spares, the generator breaker.'});
   var r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
     headers:{'content-type':'application/json','x-api-key':getKey(),'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
@@ -1294,6 +1318,7 @@ async function aiReadPanels(model){
   var data=parseJSON((j&&j.content||[]).map(function(c){return c.text||'';}).join(''));
   if(!data) throw new Error(j&&j.stop_reason==='max_tokens'?'the schedule was too long to write out':'unexpected reply');
   job.panels=normPanels(data.panels); schedEdit=-1;
+  job.panels.forEach(function(pn){ pn.circuits.forEach(function(c){ var t=oneLegGas(c), f=t&&GAS_FIELD[t]; if(f && isBlank(job.v[f])){ job.v[f]='gas'; job.src[f]='schedule'; } }); });
   (Array.isArray(data.unreadable)?data.unreadable:[]).forEach(function(u){ if(typeof u==='string' && u.trim()) job.aiFlags.push('📷 Panel schedule — couldn’t read: '+u.trim()+'. Retake that part or fix it under ✎ Edit.'); });
   // schedule loads join the nameplate / walk-through ones: the same appliance isn't counted twice (its circuit is kept),
   // and two of a kind on different circuits (kitchen + garage fridge) add up
@@ -1301,6 +1326,7 @@ async function aiReadPanels(model){
   var many=job.panels.length>1, at=function(L){ return L.ckt ? L.ckt+(many&&L.panel?' ('+L.panel+')':'') : ''; };
   (Array.isArray(data.loads)?data.loads:[]).forEach(function(L){ if(!L || G.LOAD_TYPES.indexOf(L.type)<0) return; L.from='schedule';
     if(L.panel==null && !many && job.panels[0]) L.panel=job.panels[0].name;
+    warmingDrawer(L); gasByBreaker(L);
     L.ckts=[{ p:String(L.panel||''), c:String(L.ckt||'') }];
     var same=main.filter(function(x){ return x.type===L.type && (L.type!=='other' || String(x.name||'').toLowerCase()===String(L.name||'').toLowerCase()); })[0];
     if(same){ if(!same.ckt && L.ckt){ same.ckt=at(L); same.ckts=L.ckts; } return; }
@@ -1384,7 +1410,7 @@ function parseJSON(t){ if(!t) return null; var s=t.trim().replace(/^```(?:json)?
   try{return JSON.parse(s);}catch(e){} var a=s.indexOf('{'),b=s.lastIndexOf('}'); if(a>=0&&b>a){ try{return JSON.parse(s.slice(a,b+1));}catch(e){} } return null; }
 
 /* ---------- summary screen ---------- */
-function srcLabel(s){ return {heard:'heard',ai:'AI read',rule:'rule',typed:'typed',estimate:'estimate',gps:'GPS ✓',lookup:'Property Lookup'}[s]||''; }
+function srcLabel(s){ return {heard:'heard',ai:'AI read',rule:'rule',schedule:'panel schedule',typed:'typed',estimate:'estimate',gps:'GPS ✓',lookup:'Property Lookup'}[s]||''; }
 function renderSummary(){
   $('summaryCard').style.display='';
   var groups={}, order=[];
@@ -1913,7 +1939,7 @@ function runLoadCalc(){
         var w=fr.contentWindow, d=fr.contentDocument;
         if(!w.AOGFill) throw new Error('fill helper missing');
         var mine=!!(job.lcSnap && typeof w.aogApplySnapshot==='function');
-        var missed= mine ? (w.aogApplySnapshot(job.lcSnap), []) : w.AOGFill.apply(d, G.opsLoadCalc(job.v, job.loads));
+        var missed= mine ? (w.aogApplySnapshot(job.lcSnap), []) : w.AOGFill.apply(d, G.opsLoadCalc(lcV(), job.loads));
         pkg.lcMine=mine;
         if(typeof w.calc==='function') w.calc();
         var t=function(id){ var e=d.getElementById(id); return e?(e.textContent||'').trim():''; };
@@ -2010,7 +2036,9 @@ function saveLcPdf(i){
 function renderLC(){
   var lc=pkg.lc, v=job.v, minKw=+(/(\d+)\s*KW/i.exec(lc.gen)||[])[1]||0;
   // What the calculator ran on its own defaults because the walk-through didn't give it.
-  var dflt=[]; if(isBlank(v.sqft)) dflt.push('house sq ft (3,000)'); if(isBlank(v.ahu1)) dflt.push('AHU tonnage / strip heat (one 3 ton, 8 kW)');
+  var asmAc=assumedAc(), dflt=[]; if(isBlank(v.sqft)) dflt.push('house sq ft (3,000)');
+  if(asmAc.length) dflt.push('AC '+asmAc.join(' and AC ')+' size (on the panel schedule, no nameplate read — counted as '+AC_ASSUMED+' each)');
+  else if(isBlank(v.ahu1)) dflt.push('AHU tonnage / strip heat (one 3 ton, 8 kW)');
   var warn = minKw && +v.genKw && +v.genKw < minKw;
   var h='<div class="lcres">'+[['Min. generator',lc.gen],['Demand VA',lc.dem],['Amps',lc.amps],['Service',lc.svc+' A'],['Feeder',lc.feed],['Neutral',lc.nwire],['EGC',lc.egc],['GEC',lc.gec]]
     .map(function(x){ return '<div><span>'+esc(x[0])+'</span><b>'+esc(x[1]||'—')+'</b></div>'; }).join('')+'</div>';
@@ -2018,7 +2046,7 @@ function renderLC(){
     h+='<div class="'+(stale?'gate':'hint')+'" style="margin-top:10px"><b>✎ Using the changes you made in the Load Calc</b> ('+esc(new Date(job.lcSnapAt||0).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))+'). '+
       (stale?'The summary or loads changed since then — those changes are <b>not</b> in it. Open the Load Calc to add them, or go back to what the walk-through read.':'Load shed is what you set there.')+
       ' <button type="button" class="btn secondary small" onclick="dropLcEdits()">↺ Use the walk-through instead</button></div>'; }
-  var sr=[]; for(var ai=1;ai<=4;ai++){ var tk=G.tonsKw(v['ahu'+ai]); if(tk.tons!=null && tk.kw==null){ var dk=G.stripDefault(tk.tons, v['ahu'+ai]); sr.push('AHU '+ai+' ('+tk.tons+' ton) '+(dk?dk+' kW':'no heat')); } }
+  var sr=[], lv=lcV(); for(var ai=1;ai<=4;ai++){ var tk=G.tonsKw(lv['ahu'+ai]); if(tk.tons!=null && tk.kw==null){ var dk=G.stripDefault(tk.tons, lv['ahu'+ai]); sr.push('AHU '+ai+' ('+tk.tons+' ton) '+(dk?dk+' kW':'no heat')); } }
   if(sr.length && !job.lcSnap) h+='<div class="hint" style="margin-top:8px"><b>Strip heat by the rule</b> (no kW given): '+esc(sr.join(' · '))+'. Rule: 1.5 ton and under no heat · 2–2.5 ton 5 kW · 3–4 ton 9.6 kW · 5 ton 10 kW. Put the kW on the summary’s AHU line if it’s different.</div>';
   if(dflt.length && !job.lcSnap) h+='<div class="gate" style="margin-top:10px">Ran on the calculator\'s defaults for: '+esc(dflt.join(', '))+'. Add them on the summary (or read the panel schedules and nameplates with AI) before trusting the minimum.</div>';
   if(lc.autoShed) h+='<div class="'+(lc.autoShed.fits?'hint':'err')+'" style="margin-top:8px"><b>Load management picked for you</b> to fit the '+esc(v.genKw)+' kW on the contract: '+esc(lc.autoShed.shed.join(' → '))+'. '+
@@ -2055,7 +2083,7 @@ function loadKey(L){ var t=String(L&&L.type||''); return /^pool|^spa_/.test(t)?'
 function keyName(k){ var m;
   if((m=/^ac:(\d|\?)$/.exec(k))) return m[1]==='?'?'AC (which system?)':'AC '+m[1];
   if((m=/^type:(\w+)$/.exec(k))) return LOAD_NAMES[m[1]]||m[1];
-  if(k==='pool') return 'Pool equipment'; if(/^x:/.test(k)) return k.slice(2)||'Other load';
+  if(k==='pool') return 'Pool equipment'; if(/^x:/.test(k)){ var xn=k.slice(2); return xn ? xn.charAt(0).toUpperCase()+xn.slice(1) : 'Other load'; }
   return ({general:'Lights / plugs (in the sq ft)', spare:'Spare / space', feed:'Feeds another panel', gen:'Generator / inlet breaker (not a load)'})[k]||''; }
 function mgdKeysOf(d){
   return [].slice.call(d.querySelectorAll('input[type=checkbox][id^="mgd_"]:checked,input[type=checkbox][id^="xmgd_"]:checked')).map(function(c){ var id=c.id, m;
@@ -2074,6 +2102,17 @@ function keyStatus(k, gas){
   var mk=pkg.lc&&pkg.lc.mgdKeys; if(!mk) return '';
   return mk.indexOf(k)>=0 ? 'shed' : 'on';
 }
+/* EVERY AC ON THE SCHEDULE GOES IN THE LOAD CALC. An AC system on the panel schedule (its air handler and/or its
+   condenser) with no size on the summary is still counted — as 3 ton, the calculator's own default size, with strip
+   heat by the rule (3 ton → 9.6 kW) — and flagged so its nameplate gets read or the size typed. The summary itself
+   isn't changed. */
+var AC_ASSUMED='3 ton';
+function assumedAc(){
+  var n={};
+  (job.panels||[]).forEach(function(pn){ pn.circuits.forEach(function(c){ var m=/^ac:(\d)$/.exec(cktLink(c).key); if(m && isBlank(job.v['ahu'+m[1]])) n[m[1]]=1; }); });
+  return Object.keys(n).map(Number).sort();
+}
+function lcV(){ var v=Object.assign({}, job.v); assumedAc().forEach(function(k){ v['ahu'+k]=AC_ASSUMED; }); return v; }
 function acSystems(){ var n=[]; for(var i=1;i<=4;i++) if(!isBlank(job.v['ahu'+i])) n.push(i); return n; }
 var HVAC_RE=/\b(a\/?c|ac|cond(?:enser)?|air ?cond\w*|air ?handler|a\/?h|ahu|hvac|heat ?pump|heat ?strips?|strip ?heat|electric heat|furnace|fan ?coil|blower|compressor)\b/i;
 var KEY_WORDS=[[/air ?compressor/i,'x'],[/mini ?split/i,'x'],[/mini ?fridge/i,'type:mini'],[/compactor/i,'type:comp'],
@@ -2121,13 +2160,14 @@ function cktLink(c){
     if(n) return { key:'ac:'+n, role:role, how:'label' };
     var pair=pairSystem(c, role); if(pair) return { key:'ac:'+pair, role:role, how:'label' };
     return { key: sys.length<=1 ? 'ac:'+(sys[0]||1) : 'ac:?', role:role, how:'label' }; }
+  if(oneLegCooking(c)) return { key:'x:warming drawer', role:'', how:'label' };
   for(var i=0;i<KEY_WORDS.length;i++) if(KEY_WORDS[i][0].test(lab)) return { key:KEY_WORDS[i][1]==='x'?'x:'+low:KEY_WORDS[i][1], role:'', how:'label' };
   if(c.poles===2 || +c.amps>=30) return { key:'', role:'', how:'' };   // a big circuit nobody can name
   return { key:'general', role:'', how:'label' };
 }
 // Is this key in the load calc?
 function keyInCalc(k){ var m, L=job.loads||[];
-  if((m=/^ac:(\d)$/.exec(k))) return !isBlank(job.v['ahu'+m[1]]);
+  if((m=/^ac:(\d)$/.exec(k))) return !isBlank(job.v['ahu'+m[1]]) || assumedAc().indexOf(+m[1])>=0;
   if(k==='pool') return job.v.hasPool==='yes' || L.some(function(x){ return /^pool|^spa_/.test(x.type); });
   if((m=/^type:(\w+)$/.exec(k))) return CALC_DEFAULT.indexOf(m[1])>=0 || L.some(function(x){ return x.type===m[1]; }) ||
     new RegExp('\\b'+({well:'well',car:'ev',irr:'irrigation',fpump:'fountain',elev:'elevator',golf:'golf',lift:'boat lift',sept:'septic',shut:'shutter',gate:'gate'})[m[1]]).test(String(job.v.notOnSchedule||'').toLowerCase()) && !!({well:1,car:1,irr:1,fpump:1,elev:1,golf:1,lift:1,sept:1,shut:1,gate:1})[m[1]];
@@ -2142,11 +2182,13 @@ function schedIssues(){
       var k=cktLink(c), where=(job.panels.length>1?pn.name+' ':'')+'ckt '+c.ckt+' “'+c.label+'”'+(c.amps?' '+c.amps+'A':'')+(c.poles===2?' 2P':'');
       if(k.key==='') out.push({ p:pi, c:ci, kind:'unknown', t:where+' — a big circuit that isn’t in the load calc. Say what it is.' });
       else if(k.key==='ac:?') out.push({ p:pi, c:ci, kind:'which', t:where+' — which AC system is it on? (Its air handler and condenser are shed together.)' });
-      else if(/^ac:\d$/.test(k.key) && !keyInCalc(k.key)) out.push({ p:pi, c:ci, kind:'ahu', t:where+' is '+keyName(k.key)+', but the summary has no AHU '+k.key.slice(3)+' tonnage — fill it in under Loads.' });
+      else if(/^ac:\d$/.test(k.key) && isBlank(job.v['ahu'+k.key.slice(3)])) out.push({ p:pi, c:ci, kind:'ahu', t:where+' is '+keyName(k.key)+' — no size read, so the load calc counts it as '+AC_ASSUMED+' / '+G.stripDefault(3)+' kW. Snap its nameplate or fill AHU '+k.key.slice(3)+' on the summary.' });
       else if(/^x:/.test(k.key) && !keyInCalc(k.key)) out.push({ p:pi, c:ci, kind:'add', t:where+' isn’t in the load calc.' });
       else if(/^type:|^pool$/.test(k.key) && !keyInCalc(k.key)) out.push({ p:pi, c:ci, kind:'add', t:where+' ('+keyName(k.key)+') isn’t in the load calc.' });
       // the walk-through says gas, the panel has a 240 V breaker for it
-      var gasSaid={ 'type:dryer':v.dryer, 'type:range':v.range, 'type:wh':v.waterHeater }[k.key];
+      var gasSaid={ 'type:dryer':v.dryer, 'type:range':v.range, 'type:cooktop':v.range, 'type:wh':v.waterHeater }[k.key];
+      var lg=oneLegGas(c);
+      if(lg && job.v[GAS_FIELD[lg]]==='electric') out.push({ p:pi, c:ci, kind:'gas', t:'The summary says electric '+keyName('type:'+lg).toLowerCase()+', but '+where+' is a single-pole (120 V) breaker — that’s a gas one’s igniter. Gas after all?' });
       if(gasSaid==='gas' && (c.poles===2 || +c.amps>=30)) out.push({ p:pi, c:ci, kind:'gas', t:'The walk-through says gas '+keyName(k.key).toLowerCase()+', but '+where+' is a 240 V breaker — electric after all, or an unused circuit?' });
     });
     // a feed to another panel counted as a load too
@@ -2169,11 +2211,13 @@ function lcRows(){
   var v=job.v, rows=[], C=[];
   (job.panels||[]).forEach(function(pn){ pn.circuits.forEach(function(c){ C.push({ c:c, k:cktLink(c), pn:pn }); }); });
   var cktsOf=function(key){ return C.filter(function(x){ return x.k.key===key; }).map(function(x){ return 'ckt '+x.c.ckt+(x.k.role?' '+x.k.role:''); }).join(', '); };
-  for(var i=1;i<=4;i++){ var t=v['ahu'+i]; if(isBlank(t)) continue; var on=cktsOf('ac:'+i);
-    rows.push({ load:'AC '+i+' — '+t+' (air handler + condenser)', src:(job.src['ahu'+i]==='ai'?'nameplate / AI':'walk-through')+(on?' · '+on:''), va:'', st:keyStatus('ac:'+i) }); }
+  var asm=assumedAc();
+  for(var i=1;i<=4;i++){ var t=v['ahu'+i], guess=isBlank(t) && asm.indexOf(i)>=0; if(isBlank(t) && !guess) continue; var on=cktsOf('ac:'+i);
+    rows.push({ load:'AC '+i+' — '+(guess?AC_ASSUMED+' (assumed — size not read)':t)+' (air handler + condenser)', src:(guess?'panel schedule':job.src['ahu'+i]==='ai'?'nameplate / AI':'walk-through')+(on?' · '+on:''), va:'', st:keyStatus('ac:'+i) }); }
   var have=(job.loads||[]).map(function(L){ return L.type; });
   (job.loads||[]).forEach(function(L){
     var nm=(L.qty>1?L.qty+'× ':'')+(L.name||LOAD_NAMES[L.type]||L.type), k=loadKey(L), on=cktsOf(k);
+    if(L.note) nm+=' ('+L.note+')';
     rows.push({ load:nm, src:(L.from==='nameplate'?'nameplate':L.from==='schedule'?'panel schedule':L.from==='tech'?'added by you':'panel schedule / nameplate')+(L.ckt?' · ckt '+L.ckt:on?' · '+on:''),
       va:L.gas?'':(+L.va?Math.round(+L.va*(+L.qty||1)).toLocaleString():'calculator default'), st:keyStatus(k, L.gas) });
   });
@@ -2210,7 +2254,7 @@ function linkOptions(cur){
   return o.map(function(x){ return '<option value="'+x[0]+'"'+(x[0]===(cur||'')?' selected':'')+'>'+esc(x[1])+'</option>'; }).join('');
 }
 function cktTag(c){
-  var k=cktLink(c), v=job.v, gas=({'type:dryer':v.dryer,'type:range':v.range,'type:wh':v.waterHeater})[k.key]==='gas' && c.poles!==2 || (job.loads||[]).some(function(L){ return L.gas && loadOn(L, c); }), st=keyStatus(k.key, gas);
+  var k=cktLink(c), v=job.v, gas=!!oneLegGas(c) || ({'type:dryer':v.dryer,'type:range':v.range,'type:cooktop':v.range,'type:wh':v.waterHeater})[k.key]==='gas' && c.poles!==2 || (job.loads||[]).some(function(L){ return L.gas && loadOn(L, c); }), st=keyStatus(k.key, gas);
   if(!k.key) return { t:'not in the load calc', col:'#EF4444', st:'' };
   if(k.key==='general'||k.key==='spare') return { t:'', col:'', st:'' };
   if(k.key==='gen') return { t:'generator breaker', col:'#F59E0B', st:'' };
@@ -2277,6 +2321,7 @@ function addLoadFor(c){
   var pn=panelOf(c), L={ name:String(c.label||'').trim()||keyName(k.key), qty:1, from:'schedule', ckt:c.ckt, panel:pn?pn.name:'', added:true };
   if(k.key==='pool') L.type='pool_pump';
   else if((m=/^type:(\w+)$/.exec(k.key))) L.type=m[1];
+  else if(k.key==='x:warming drawer'){ L.type='other'; L.name='Warming drawer'; L.va=WARMING_VA; L.volts=120; L.note='single-pole “'+c.label+'” circuit'; }
   else { L.type='other'; L.va=+c.va||0; L.volts=c.poles===2?240:120;
     if(!L.va){ c.link='x'; schedEdit=job.panels.indexOf(job.panels.filter(function(pn){ return pn.circuits.indexOf(c)>=0; })[0]); setStatus('err','Type the VA from the nameplate for “'+c.label+'” — the load calc needs it for an extra load.',$('confirmStatus')); return; } }
   job.loads=(job.loads||[]).concat([L]);
@@ -2356,7 +2401,7 @@ var FORM_KEYS = { 'site-visit':'aog_permitting_info_v1', 'pre-checklist':'aog-au
 var FORM_NAMES = { 'site-visit':'Site Visit', 'pre-checklist':'Pre-Install Checklist', 'gas-install':'Gas Installation', 'elect-install':'Electrical Installation', 'load-calcs':'Load Calculation' };
 function opsFor(target){
   var ctx={layout:job.layout, checks:pkg.checks};
-  return { 'site-visit':G.opsSiteVisit, 'pre-checklist':G.opsPreChecklist, 'gas-install':G.opsGasInstall, 'elect-install':G.opsElectInstall, 'load-calcs':function(v){ return G.opsLoadCalc(v, job.loads).concat(((pkg.lc&&pkg.lc.autoShed&&pkg.lc.autoShed.ids)||[]).map(function(id){ return { id:id, check:true, label:'Load shed picked by Walkthrough AI' }; })); } }[target](job.v, ctx);
+  return { 'site-visit':G.opsSiteVisit, 'pre-checklist':G.opsPreChecklist, 'gas-install':G.opsGasInstall, 'elect-install':G.opsElectInstall, 'load-calcs':function(v){ return G.opsLoadCalc(lcV(), job.loads).concat(((pkg.lc&&pkg.lc.autoShed&&pkg.lc.autoShed.ids)||[]).map(function(id){ return { id:id, check:true, label:'Load shed picked by Walkthrough AI' }; })); } }[target](job.v, ctx);
 }
 function sendTo(target){
   if(!job.confirmed){ setStatus('err','Confirm the summary first.',$('pkgStatus')); return; }

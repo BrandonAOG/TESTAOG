@@ -1558,6 +1558,8 @@ test('panel schedules get their own AI call; the real Panel A / Square D schedul
   expect(keys['Panel 2 24']).toBe('type:rh');
   expect(keys['Panel 2 13']).toBe('type:ice');
   expect(keys['Panel 2 26']).toBe('type:wine');
+  expect(keys['Panel 2 20']).toBe('x:warming drawer');                   // single-pole OVEN = warming drawer, not an 8 kW wall oven
+  expect(keys['Panel 2 6,8']).toBe('type:oven');
   await expect(page.locator('#schedBox')).toContainText('Generator breaker already in this panel (ckt 2,4)');
   // the water heater from the nameplate and the schedule is one load (circuit kept); the two fridges add up
   const L = await page.evaluate(() => job.loads.map(l => [l.type, l.qty || 1, l.ckt || '', l.va || 0]));
@@ -1644,4 +1646,61 @@ test('strip heat rule: with no kW given, 1.5 ton and under no heat, 2–2.5 ton 
   const picked = await page.evaluate(() => { const L = G => G; const ops = [{ id: 'sh1', opt: '9.6 kw' }, { id: 'sh2', val: '0' }, { id: 'sh4', opt: '5 kw' }, { id: 'sh3', opt: '10 kw' }]; AOGFill.apply(document, ops);
     return ['sh1', 'sh2', 'sh3', 'sh4'].map(id => document.getElementById(id).selectedOptions[0].text); });
   expect(picked).toEqual(['9.6 kW strips', '— None / gas heat —', '10 kW strips', '5 kW strips']);
+});
+
+test('every AC system on the panel schedule goes in the load calc, even with no nameplate size (counted as 3 ton, flagged)', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await page.addInitScript(() => { if (window.top !== window) return; try { localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); } catch (e) {} });
+  const C = (ckt, label) => ({ ckt, label, poles: String(ckt).includes(',') ? 2 : 1 });
+  const panels = [{ name: 'Panel A', circuits: [C('26,28', 'AIR COMPRESSOR #1'), C('27,29', 'WATER HEATER'), C('31,33', 'AIR HANDLER #1'), C('32,34', 'AIR COMPRESSOR #2')] },
+    { name: 'Panel 2', circuits: [C('1,3', 'A/C Handler'), C('5,7', 'Dryer')] }];
+  await page.route(/api\.anthropic\.com\/v1\/messages/, r => r.fulfill({ status: 200, contentType: 'application/json',
+    body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ fields: { sqft: 4000 }, loads: [], panels, flags: [] }) }] }) }));
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  expect(await page.evaluate(() => [job.v.ahu1 || '', job.v.ahu2 || '', assumedAc()])).toEqual(['', '', [1, 2]]);
+  await expect(page.locator('#schedBox')).toContainText('no size read, so the load calc counts it as 3 ton / 9.6 kW');
+  await page.evaluate(() => { job.v.genKw = 48; job.src.genKw = 'typed'; renderSummary(); });
+  await confirmJob(page);
+  await expect(page.locator('#lcPdfOut button').first()).toBeVisible({ timeout: 40000 });
+  // both systems are in the Load Calc: two condensers and two 9.6 kW strip heaters
+  const fr = await page.evaluate(() => { const d = document.getElementById('lcFrame').contentDocument; return ['cu1', 'sh1', 'cu2', 'sh2'].map(id => d.getElementById(id).selectedOptions[0].text); });
+  expect(fr[0]).toMatch(/^3 ton/); expect(fr[1]).toBe('9.6 kW strips'); expect(fr[2]).toMatch(/^3 ton/); expect(fr[3]).toBe('9.6 kW strips');
+  await expect(page.locator('#lcOut table.lct')).toContainText('AC 2 — 3 ton (assumed — size not read)');
+  await expect(page.locator('#lcOut')).toContainText('AC 1 and AC 2 size (on the panel schedule, no nameplate read');
+  // a real size from the nameplate replaces the guess
+  expect(await page.evaluate(() => { job.v.ahu2 = '4 ton / 10 kW'; return lcV().ahu2 + ' | ' + lcV().ahu1; })).toBe('4 ton / 10 kW | 3 ton');
+});
+
+test('a single-pole OVEN on the schedule is a 1,000 VA warming drawer, not an 8 kW wall oven', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  const r = await page.evaluate(() => {
+    job.panels = [{ name: 'Panel 2', circuits: [{ ckt: '6,8', label: 'OVEN', poles: 2 }, { ckt: '20', label: 'OVEN', poles: 1 }] }];
+    const two = { type: 'oven', name: 'Oven', panel: 'Panel 2', ckt: '6,8' }, one = { type: 'oven', name: 'Oven', panel: 'Panel 2', ckt: '20' };
+    warmingDrawer(two); warmingDrawer(one);
+    return [two.type, one.type, one.name, one.va, one.volts];
+  });
+  expect(r).toEqual(['oven', 'other', 'Warming drawer', 1000, 120]);
+});
+
+test('cooking ratings and gas by the breaker: range 8,500 VA, oven 5,000 VA, cooktop 6,000 VA; a single-pole water heater, dryer, cooktop or range is gas', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  const ops = await page.evaluate(() => G.opsLoadCalc({}, [{ type: 'range', name: 'Range' }, { type: 'range', name: 'Range 2' }, { type: 'oven', name: 'Oven' }, { type: 'oven', name: 'Oven 2' }, { type: 'cooktop', name: 'Cooktop' }])
+    .filter(o => o.call === 'addCookItem' || o.id === 'va_range_1').map(o => o.call ? o.args[0] + '=' + o.args[2] : 'range=' + o.val));
+  expect(ops).toEqual(['range=8500', 'range=8500', 'oven=5000', 'oven=5000', 'cooktop=6000']);
+  const r = await page.evaluate(() => {
+    job.v = { dryer: 'electric' }; job.src = { dryer: 'heard' };
+    job.panels = [{ name: 'Panel A', circuits: [{ ckt: '9', label: 'WATER HEATER', poles: 1 }, { ckt: '11', label: 'DRYER', poles: 1 }, { ckt: '2,4', label: 'COOK TOP', poles: 2 }, { ckt: '13', label: 'RANGE', poles: 1 }, { ckt: '15', label: 'OVEN', poles: 1 }] }];
+    job.loads = [];
+    const wh = { type: 'wh', name: 'Water heater', panel: 'Panel A', ckt: '9' }, ct = { type: 'cooktop', name: 'Cooktop', panel: 'Panel A', ckt: '2,4' }, rg = { type: 'range', name: 'Range', panel: 'Panel A', ckt: '13' };
+    [wh, ct, rg].forEach(L => gasByBreaker(L));
+    const tags = job.panels[0].circuits.map(c => cktTag(c).t);
+    return { wh: wh.gas, ct: !!ct.gas, rg: rg.gas, vwh: job.v.waterHeater, vrange: job.v.range, vdry: job.v.dryer, tags, iss: schedIssues().map(x => x.t).join(' | ') };
+  });
+  expect([r.wh, r.ct, r.rg]).toEqual([true, false, true]);          // the 2-pole cooktop stays electric
+  expect([r.vwh, r.vrange, r.vdry]).toEqual(['gas', 'gas', 'electric']);   // what was said is kept…
+  expect(r.iss).toContain('The summary says electric dryer, but ckt 11');   // …and flagged
+  expect(r.tags[0]).toContain('gas'); expect(r.tags[4]).toContain('Warming drawer');
 });
