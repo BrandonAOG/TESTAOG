@@ -1492,3 +1492,77 @@ test('Load Calc changes come back: edit in the Load Calc, tap ✕ Walkthrough AI
   await expect(page.locator('#lcOut')).not.toContainText('Using the changes you made', { timeout: 20000 });
   expect(await page.evaluate(() => !!job.lcSnap)).toBe(false);
 });
+
+test('uploaded pictures are sorted by the AI as soon as they are added, so the photo checklist turns green before the read', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await page.addInitScript(() => { if (window.top !== window) return; try { localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); localStorage.removeItem('aog_genpack_job_v1'); } catch (e) {} });
+  let asked = 0, calls = 0;
+  await page.route(/api\.anthropic\.com\/v1\/messages/, r => { calls++; const b = JSON.parse(r.request().postData()); asked = b.messages[0].content.filter(c => c.type === 'image').length;
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ 1: ['genspot'], 2: ['schedule'], 3: ['schedule', 'panel'], 4: ['nameplate'] }) }] }) }); });
+  expect(await open(page, '/genpack/')).toEqual([]);
+  const png = await page.evaluate(async () => { const out = []; for (const c of ['#4a7', '#eee', '#ddd', '#888']) { const cv = document.createElement('canvas'); cv.width = 320; cv.height = 240; const g = cv.getContext('2d'); g.fillStyle = c; g.fillRect(0, 0, 320, 240); out.push(cv.toDataURL('image/jpeg').split(',')[1]); } return out; });
+  await page.setInputFiles('#photoInput', png.map((b, i) => ({ name: 'pic' + i + '.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(b, 'base64') })));
+  await expect(page.locator('#shotList')).toContainText('✓ the panel schedule', { timeout: 15000 });
+  await expect(page.locator('#shotList')).toContainText('✓ a panel with the cover off');      // one picture can show two things
+  await expect(page.locator('#shotList')).toContainText('✓ the generator spot');
+  await expect(page.locator('#shotList')).toContainText('✓ AC and big-load nameplates');
+  expect(asked).toBe(4);
+  expect(await page.evaluate(() => photos.map(p => p.label))).toEqual(['Generator spot', 'Panel schedule', 'Panel schedule', 'Nameplate']);
+  // each picture is looked at once: adding one more sends only the new one
+  await page.setInputFiles('#photoInput', [{ name: 'more.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(png[0], 'base64') }]);
+  await expect.poll(() => calls).toBe(2);
+  expect(asked).toBe(1);
+});
+
+test('panel schedules get their own AI call; the real Panel A / Square D schedules are read right (air compressor = AC condenser, generator breaker, washer, hood)', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await page.addInitScript(() => { if (window.top !== window) return; try { localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); localStorage.removeItem('aog_genpack_job_v1'); } catch (e) {} });
+  const C = (ckt, label, poles) => ({ ckt, label, poles: poles || (String(ckt).includes(',') ? 2 : 1) });
+  const panels = [
+    { name: 'Panel A', brand: 'Siemens', main: '200A main breaker', spaces: 40, circuits: [C('1,3', 'SURGE PROTECTOR'), C('2,4', 'GENERATOR'), C('5', 'SPARE'), C('6', 'SPARE'), C('22', 'GARAGE FRIDGE'), C('23', 'GARAGE RECEPT'), C('24', 'ATTIC'), C('25', 'OUTDOOR RECEPT'),
+      C('26,28', 'AIR COMPRESSOR #1'), C('27,29', 'WATER HEATER'), C('30', 'LIVING ROOM'), C('31,33', 'AIR HANDLER #1'), C('32,34', 'AIR COMPRESSOR #2'), C('35', 'SPARE'), C('36', 'OFFICE'), C('37', 'GARAGE DOOR'), C('38', 'LANDSCAPE'), C('39', 'GARAGE LIGHTS'), C('40', 'BATHROOM')] },
+    { name: 'Panel 2', brand: 'Square D', spaces: 40, circuits: [C('1,3', 'A/C Handler'), C('2,4', 'Cook Top'), C('5,7', 'Dryer'), C('6,8', 'Oven'), C('9', 'Disw'), C('10', 'Island Recepts'), C('11', 'DISP'), C('12', 'Disposal / Island'), C('13', 'Ice machine'), C('14', 'Washer'),
+      C('15', 'Micro'), C('16', 'Kitchen GFCI'), C('17', 'Bedroom #2'), C('18', 'Kitchen GFI'), C('19', 'Bedroom #3'), C('20', 'Oven'), C('21', 'Smoke Detectors'), C('22', 'Landscape'), C('23', 'Master Bed'), C('24', 'Hood'), C('25', 'Kitchen Lights'),
+      C('26', 'Wine cooler'), C('27', 'Dining Lights'), C('28', 'REF'), C('29', 'Dining Recepts'), C('30', 'Bath GFCI'), C('31', 'Attic')] }];
+  const schedLoads = [{ type: 'wh', name: 'Water heater', panel: 'Panel A', ckt: '27,29' }, { type: 'ref', name: 'Garage fridge', panel: 'Panel A', ckt: '22' }, { type: 'ref', name: 'Refrigerator', panel: 'Panel 2', ckt: '28' }, { type: 'gdo', name: 'Garage door', panel: 'Panel A', ckt: '37' }, { type: 'cooktop', name: 'Cooktop', panel: 'Panel 2', ckt: '2,4' }];
+  const seen = [];
+  await page.route(/api\.anthropic\.com\/v1\/messages/, r => { const b = JSON.parse(r.request().postData()); const ct = b.messages[0].content; const txt = typeof ct === 'string' ? ct : ct.filter(c => c.type === 'text').map(c => c.text).join(' ');
+    let out;
+    if (typeof ct === 'string') return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: '{"fields":{}}' }] }) });
+    if (/For each picture, list/.test(txt)) { seen.push('sort'); out = { 1: ['genspot'], 2: ['schedule'], 3: ['schedule'], 4: ['meter'] }; }
+    else if (/Write out every panel schedule/.test(txt)) { seen.push('panels:' + b.messages[0].content.filter(c => c.type === 'image').length + ':' + b.max_tokens); out = { panels, loads: schedLoads }; }
+    else { seen.push('read:' + (/panel schedules — they are written out separately/.test(txt) ? 'told' : 'not told') + ':' + b.max_tokens); out = { fields: { ahu1: '4 ton / 10 kW', ahu2: '3 ton / 8 kW' }, loads: [{ type: 'wh', name: 'Water heater', va: 4500, from: 'nameplate' }], panels: [], flags: [] }; }
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(out) }] }) }); });
+  expect(await open(page, '/genpack/')).toEqual([]);
+  const png = await page.evaluate(async () => { const out = []; for (const c of ['#4a7', '#eee', '#ddd', '#888']) { const cv = document.createElement('canvas'); cv.width = 320; cv.height = 240; const g = cv.getContext('2d'); g.fillStyle = c; g.fillRect(0, 0, 320, 240); out.push(cv.toDataURL('image/jpeg').split(',')[1]); } return out; });
+  await page.setInputFiles('#photoInput', png.map((b, i) => ({ name: 'pic' + i + '.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(b, 'base64') })));
+  await expect(page.locator('#shotList')).toContainText('✓ the panel schedule', { timeout: 15000 });
+  await page.fill('#transcript', 'Customer Smith. Address 1234 Example Lane, Naples.');
+  await page.click('#readBtn');
+  await expect(page.locator('#schedBox')).toContainText('Panel schedule — Panel A', { timeout: 15000 });
+  await expect(page.locator('#schedBox')).toContainText('Panel schedule — Panel 2');
+  expect(seen).toEqual(['sort', 'read:told:6000', 'panels:2:8000']);              // only the two schedules go to the schedule call
+  const keys = await page.evaluate(() => Object.fromEntries(job.panels.flatMap(pn => pn.circuits.map(c => [pn.name + ' ' + c.ckt, cktLink(c).key + (cktLink(c).role ? ' ' + cktLink(c).role : '')]))));
+  expect(keys['Panel A 26,28']).toBe('ac:1 condenser');
+  expect(keys['Panel A 31,33']).toBe('ac:1 air handler');
+  expect(keys['Panel A 32,34']).toBe('ac:2 condenser');
+  expect(keys['Panel A 2,4']).toBe('gen');
+  expect(keys['Panel A 1,3']).toBe('general');
+  expect(keys['Panel A 27,29']).toBe('type:wh');
+  expect(keys['Panel A 22']).toBe('type:ref');
+  expect(keys['Panel A 37']).toBe('type:gdo');
+  expect(keys['Panel 2 2,4']).toBe('type:cooktop');
+  expect(keys['Panel 2 9']).toBe('type:dw');
+  expect(keys['Panel 2 14']).toBe('general');
+  expect(keys['Panel 2 24']).toBe('type:rh');
+  expect(keys['Panel 2 13']).toBe('type:ice');
+  expect(keys['Panel 2 26']).toBe('type:wine');
+  await expect(page.locator('#schedBox')).toContainText('Generator breaker already in this panel (ckt 2,4)');
+  // the water heater from the nameplate and the schedule is one load (circuit kept); the two fridges add up
+  const L = await page.evaluate(() => job.loads.map(l => [l.type, l.qty || 1, l.ckt || '', l.va || 0]));
+  expect(L.filter(l => l[0] === 'wh')).toEqual([['wh', 1, '27,29 (Panel A)', 4500]]);
+  expect(L.filter(l => l[0] === 'ref')).toEqual([['ref', 2, '22 (Panel A), 28 (Panel 2)', 0]]);
+  // nothing big is left unnamed; what isn't in the calc is listed to add
+  await expect(page.locator('#schedBox')).not.toContainText('a big circuit that isn’t in the load calc');
+  await expect(page.locator('#schedBox')).toContainText('(Wine cooler) isn’t in the load calc');
+});

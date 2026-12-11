@@ -415,7 +415,7 @@ function storeJobNow(){
     try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist(); }catch(e){} }   // ask the phone not to clear it when space runs low
   job.transcript=$('transcript').value;
   var rec={ id:job.id, title:jobTitle(job), updated:Date.now(), created:job.created||Date.now(), confirmed:!!job.confirmed, nPhotos:photos.length, hasSurvey:!!survey,
-    job:JSON.parse(JSON.stringify(job)), photos:photos.map(function(p){ return { b64:p.b64, media:p.media, label:p.label||'', kind:p.kind||'', fromVideo:p.fromVideo||'' }; }), survey:survey||null };
+    job:JSON.parse(JSON.stringify(job)), photos:photos.map(function(p){ return { b64:p.b64, media:p.media, label:p.label||'', kind:p.kind||'', kinds:p.kinds||null, sorted:!!p.sorted, fromVideo:p.fromVideo||'' }; }), survey:survey||null };
   return jobsTx('readwrite', function(st){ return st.put(rec); }).catch(function(e){
     setStatus('err','Couldn’t save this job’s pictures on the phone ('+(e&&e.name||'storage')+') — the phone may be out of space. Delete old jobs under 📁 Jobs.'); });
 }
@@ -423,7 +423,7 @@ function loadJobMedia(){
   if(!job.id) return;
   jobsTx('readonly', function(st){ return st.get(job.id); }).then(function(rec){
     if(!rec) return;
-    if(!photos.length && rec.photos && rec.photos.length){ photos=rec.photos.map(function(p){ return { dataUrl:'data:'+(p.media||'image/jpeg')+';base64,'+p.b64, b64:p.b64, media:p.media||'image/jpeg', label:p.label, kind:p.kind, fromVideo:p.fromVideo }; }); renderPhotos(); }
+    if(!photos.length && rec.photos && rec.photos.length){ photos=rec.photos.map(function(p){ return { dataUrl:'data:'+(p.media||'image/jpeg')+';base64,'+p.b64, b64:p.b64, media:p.media||'image/jpeg', label:p.label, kind:p.kind, kinds:p.kinds||null, sorted:!!p.sorted, fromVideo:p.fromVideo }; }); renderPhotos(); sortStills(); }
     if(!survey && rec.survey){ survey=rec.survey; $('surveyName').textContent=survey.name||'Survey'; }
     if(job.v && Object.keys(job.v).length) renderFlags();
   }).catch(function(){});
@@ -488,7 +488,7 @@ function shotsNeeded(){ var v=job.v||{}, k=['panel','schedule','meter','genspot'
   if(v.fuel==='lp') k.push('tank'); if(v.fuel==='ng') k.push('gasmeter'); if(v.hasPool==='yes') k.push('poolpanel'); k.push('nameplate'); return k; }
 function shotCheck(){
   var have={}, sorted=0;
-  photos.forEach(function(p){ var k=p.kind||SHOT_FROM_LABEL[p.label]; if(k){ have[k]=1; sorted++; } });
+  photos.forEach(function(p){ var k=p.kind||SHOT_FROM_LABEL[p.label]; if(k){ have[k]=1; sorted++; } (p.kinds||[]).forEach(function(x){ have[x]=1; }); });
   var need=shotsNeeded();
   return { need:need, have:have, missing:need.filter(function(k){ return !have[k]; }), sure: sorted>0 || !!getKey() };
 }
@@ -580,6 +580,7 @@ $('photoInput').addEventListener('change', async function(e){
     }catch(err){ setStatus('err','Couldn’t read that file — try another.'); }
   }
   renderPhotos();
+  await sortStills();
   // Videos with sound: write out what was said (on the phone), one at a time, then read the job.
   var heard=false;
   while(videosToHear.length){ var vf=videosToHear.shift();
@@ -647,7 +648,7 @@ function textScore(g,w,h){
 function sigDiff(a,b){ if(!a||!b||a.length!==b.length) return 999; var s=0; for(var i=0;i<a.length;i++) s+=Math.abs(a[i]-b[i]); return s/a.length; }
 async function findShots(file){
   var room=MAX_PICS-photos.length; if(room<=0 || !getKey() || navigator.onLine===false) return;
-  var have={}; photos.forEach(function(p){ var k=p.kind||SHOT_FROM_LABEL[p.label]; if(k) have[k]=1; });
+  var have=shotCheck().have;
   var need=shotsNeeded().filter(function(k){ return !have[k]; }); if(!need.length) return;
   setStatus('busy','Looking through the video for the panel schedule, panels and nameplates…');
   // a small frame every second (up to 180 of them), scored for "printed label" and kept small for the AI
@@ -685,12 +686,52 @@ async function findShots(file){
   }
   setStatus(null);
 }
+/* SORT PICTURES AS THEY'RE ADDED — uploaded or video pictures nobody tagged are looked at by the AI right away
+   (small copies, one call for all of them), so the photo checklist turns green without waiting for the full read.
+   A picture can show more than one thing (a panel with its schedule on the door). Each picture is looked at once.
+   Without the AI key nothing is guessed — tap a picture → "What is it?". */
+function thumbB64(dataUrl, max){
+  return new Promise(function(res){ var im=new Image(); im.onload=function(){ var k=Math.min(1, max/Math.max(im.width,im.height)), c=document.createElement('canvas');
+      c.width=Math.max(1,Math.round(im.width*k)); c.height=Math.max(1,Math.round(im.height*k)); c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+      res(c.toDataURL('image/jpeg',0.7).split(',')[1]); }; im.onerror=function(){ res(null); }; im.src=dataUrl; });
+}
+var sorting=false;
+async function sortStills(){
+  var key=getKey(); if(sorting || !key || navigator.onLine===false) return;
+  var todo=photos.filter(function(p){ return !p.sorted && !p.kind && !SHOT_FROM_LABEL[p.label]; }).slice(0,24);
+  if(!todo.length) return;
+  sorting=true; setStatus('busy','Sorting '+todo.length+' picture'+(todo.length>1?'s':'')+' for the permit checklist…');
+  try{
+    var content=[];
+    for(var i=0;i<todo.length;i++){ var b=await thumbB64(todo[i].dataUrl, 640); if(!b) continue; content.push({type:'text',text:'Picture '+(i+1)}); content.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:b}}); }
+    var kinds=Object.keys(SHOT_NAMES);
+    content.push({type:'text',text:'These pictures are from a standby-generator site visit. For each picture, list what it clearly shows from: '+
+      kinds.map(function(k){ return k+' ('+SHOT_NAMES[k]+')'; }).join('; ')+
+      '. A panel schedule is the printed or handwritten breaker directory / circuit label list, usually on the inside of the panel door — a close-up of that label alone is a schedule. '+
+      'panel = the breakers with the dead front or cover off. nameplate = the data plate of an AC condenser, air handler, water heater, pool pump or other big load. '+
+      'genspot = the outside ground where the generator would go. An LP tank may be buried: only its dome / lid shows. A picture can show more than one; none is fine. '+
+      'Return STRICT JSON only: {"1":["kind",...], "2":[], ...}'});
+    var r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
+      headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+      body:JSON.stringify({model:getModel(),max_tokens:600,messages:[{role:'user',content:content}]})});
+    var j=await r.json().catch(function(){return null;});
+    var data=r.ok ? parseJSON((j&&j.content||[]).map(function(c){return c.text||'';}).join('')) : null;
+    if(data){
+      todo.forEach(function(p,i){ var a=(Array.isArray(data[String(i+1)])?data[String(i+1)]:[]).filter(function(k){ return SHOT_NAMES[k]; });
+        p.sorted=true; if(!a.length) return;
+        p.kinds=a; p.kind=a[0]; var t=SHOT_TAGS.filter(function(x){ return x[0]===a[0]; })[0]; if(t && (!p.label || /\?$/.test(p.label) || p.fromVideo)) p.label=t[1]; });
+      renderPhotos(); if(job.v && Object.keys(job.v).length) renderFlags();
+    }
+    setStatus(null);
+  }catch(e){ setStatus(null); }
+  sorting=false;
+}
 var SHOT_TAGS=[['panel','Panel (cover off)'],['schedule','Panel schedule'],['meter','Meter / service'],['genspot','Generator spot'],['tank','Tank / tank spot'],['gasmeter','Gas meter'],['poolpanel','Pool panel'],['nameplate','Nameplate'],['','Other']];
 function askShotTag(i){
   var box=$('shotTag'), p=photos[i]; if(!box||!p) return;
   box.innerHTML='<div class="hint" style="margin:0">What is this picture?</div><div class="chips">'+SHOT_TAGS.map(function(t){ return '<button type="button" data-k="'+t[0]+'">'+esc(t[1])+'</button>'; }).join('')+'</div>';
   box.querySelectorAll('button').forEach(function(b){ b.onclick=function(){ var k=b.getAttribute('data-k'), t=SHOT_TAGS.filter(function(x){ return x[0]===k; })[0];
-    if(k){ p.kind=k; p.label=t[1]; } box.innerHTML=''; renderPhotos(); }; });
+    p.kind=k||''; p.kinds=k?[k]:[]; p.sorted=true; p.label=k?t[1]:''; box.innerHTML=''; renderPhotos(); }; });
 }
 
 /* ---------- speech from a video, on the phone (genpack/speech.js) ----------
@@ -1090,9 +1131,17 @@ async function readJob(){
   if(key && (photos.length || survey || text)){
     if(navigator.onLine===false){ setStatus('err','Offline — used the narration only. Read it again with signal to add the survey and pictures.'); }
     else {
-      $('readBtn').disabled=true; setStatus('busy','Reading the survey, panel schedules and nameplates…');
+      $('readBtn').disabled=true;
+      try{ await sortStills(); }catch(e){}
+      setStatus('busy','Reading the survey, pictures and nameplates…');
+      var readOk=true;
       try{ await aiRead(text); setStatus(null); }
-      catch(err){ setStatus('err','AI read failed ('+(err&&err.message||'network')+'). The summary below is from the narration only.'); }
+      catch(err){ readOk=false; setStatus('err','AI read failed ('+(err&&err.message||'network')+'). The summary below is from the narration only.'); }
+      if(schedPics().length){
+        setStatus('busy','Writing out the panel schedule'+(schedPics().length>1?'s':'')+'…');
+        try{ await aiReadPanels(); if(readOk) setStatus(null); }
+        catch(err){ job.aiFlags.push('Couldn’t write out the panel schedule ('+(err&&err.message||'network')+') — tap ✨ Read again, or ✎ type it under Panel schedule.'); if(readOk) setStatus(null); }
+      }
       // second look: anything the summary needs that is still blank gets one focused pass over the transcript
       if(text){ try{ await aiDoubleCheck(text); }catch(e){} }
       $('readBtn').disabled=false;
@@ -1163,18 +1212,71 @@ async function aiRead(text){
     throw err;
   }
 }
+function normPanels(list){
+  return (Array.isArray(list)?list:[]).filter(function(pn){ return pn && Array.isArray(pn.circuits) && pn.circuits.length; })
+    .map(function(pn){ return { name:String(pn.name||'Panel'), main:pn.main?String(pn.main):'', brand:pn.brand?String(pn.brand):'', spaces:+pn.spaces||null,
+      circuits:pn.circuits.filter(function(c){ return c && c.ckt!=null && String(c.ckt).trim()!==''; }).map(function(c){ var r={ ckt:String(c.ckt), label:String(c.label==null?'':c.label), amps:+c.amps||null, poles:+c.poles||(cktNums(c.ckt).length>1?2:null) };
+        if(+c.sys>=1 && +c.sys<=4) r.sys=+c.sys; if(/air ?handler|condenser|compressor/i.test(c.role||'')) r.role=/handler/i.test(c.role)?'air handler':'condenser'; if(c.feeds===true) r.feeds=true; if(c.gen===true) r.gen=true; return r; }) }; });
+}
+// the pictures of panel schedules (sorted by the AI, tagged by the tech, or named at a stop)
+function schedPics(){ var out=[]; photos.forEach(function(p,i){ if(p.kind==='schedule' || (p.kinds||[]).indexOf('schedule')>=0 || SHOT_FROM_LABEL[p.label]==='schedule') out.push(i); }); return out; }
+/* PANEL SCHEDULES — their own AI call, so two full directories (70+ circuits) never crowd the rest of the read out
+   of its answer (a cut-off answer can't be read at all). Only the schedule pictures (and panel pictures, for the
+   breaker sizes) go in. */
+async function aiReadPanels(model){
+  var S=schedPics(); if(!S.length) return false;
+  var P=[]; photos.forEach(function(p,i){ if(S.indexOf(i)<0 && (p.kind==='panel' || (p.kinds||[]).indexOf('panel')>=0) && P.length<3) P.push(i); });
+  var content=[];
+  S.concat(P).forEach(function(i){ content.push({type:'text',text:(S.indexOf(i)>=0?'Panel schedule picture ':'Panel picture (for breaker sizes and handle ties) ')+(i+1)}); content.push({type:'image',source:{type:'base64',media_type:photos[i].media,data:photos[i].b64}}); });
+  content.push({type:'text',text:
+    'Write out every panel schedule (breaker directory) in these pictures for a standby-generator install, and list the loads on them for the NEC load calc. Return STRICT JSON only:\n'+
+    '{"panels":[{"name": as labeled ("Panel A") or "Panel 2", "main": e.g. "200A main breaker" from a label if seen, "brand": e.g. Siemens, Square D (from the door label), "spaces": breaker spaces if you can tell (e.g. 40 from a 40-space catalog number), '+
+    '"circuits":[{"ckt":"26,28","label":"AIR COMPRESSOR #1","amps":null,"poles":2,"sys":1,"role":"condenser"}]}],\n'+
+    '"loads":[{"type": one of '+G.LOAD_TYPES.join(' | ')+', "name": the label, fixed up ("Water heater"), "qty":1, "volts":120|240, "panel": the panel name it is on, "ckt":"27,29", "va": only if a rating is written}]}\n'+
+    'Rules: copy labels as written, in circuit order. Two numbers joined by a bracket or handle tie, or the SAME label on two circuits stacked on the same side (26 and 28 both "AIR COMPRESSOR #1"), are ONE 2-pole breaker: write it once with both numbers and poles 2. '+
+    'Lines left blank or dashed are not circuits — leave them out; write SPARE / SPACE as written. Handwriting: read it as an electrician would (Disw = dishwasher, DISP = disposal, REF = refrigerator, Recepts = receptacles). '+
+    'AC: AIR COMPRESSOR / A/C / CONDENSER / CU = the outdoor AC condenser (role "condenser"); AIR HANDLER / A/H / AHU / HANDLER = the air handler (role "air handler"); an air handler and the condenser with the same number are ONE HVAC system — give both that "sys" number. '+
+    'Set "feeds": true on a breaker feeding another panel; "gen": true on a GENERATOR / inlet / interlock breaker. '+
+    'loads: each appliance once (a 2-pole breaker is one load); codes wh water heater, ref refrigerator (a garage fridge is another ref), frz freezer, dw dishwasher, disp disposal, rh range hood, mw microwave, ice ice maker, '+
+    'wine wine cooler, gdo garage door, land landscape lighting, car EV charger, well well pump, irr irrigation, range, cooktop, oven (wall oven), dryer, pool_pump, htub hot tub; anything else rated → other. '+
+    'Leave OUT: ACs and air handlers, lights, receptacles, bedrooms, baths, smoke detectors, surge protectors, washer / laundry, attic, spares, the generator breaker.'});
+  var r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
+    headers:{'content-type':'application/json','x-api-key':getKey(),'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+    body:JSON.stringify({model:model||getModel(),max_tokens:8000,messages:[{role:'user',content:content}]})});
+  var j=await r.json().catch(function(){return null;});
+  if(!r.ok) throw new Error((j&&j.error&&j.error.message)||('HTTP '+r.status));
+  var data=parseJSON((j&&j.content||[]).map(function(c){return c.text||'';}).join(''));
+  if(!data) throw new Error(j&&j.stop_reason==='max_tokens'?'the schedule was too long to write out':'unexpected reply');
+  job.panels=normPanels(data.panels); schedEdit=-1;
+  // schedule loads join the nameplate / walk-through ones: the same appliance isn't counted twice (its circuit is kept),
+  // and two of a kind on different circuits (kitchen + garage fridge) add up
+  var main=job.loads||[], add=[];
+  var many=job.panels.length>1, at=function(L){ return L.ckt ? L.ckt+(many&&L.panel?' ('+L.panel+')':'') : ''; };
+  (Array.isArray(data.loads)?data.loads:[]).forEach(function(L){ if(!L || G.LOAD_TYPES.indexOf(L.type)<0) return; L.from='schedule';
+    if(L.panel==null && !many && job.panels[0]) L.panel=job.panels[0].name;
+    L.ckts=[{ p:String(L.panel||''), c:String(L.ckt||'') }];
+    var same=main.filter(function(x){ return x.type===L.type && (L.type!=='other' || String(x.name||'').toLowerCase()===String(L.name||'').toLowerCase()); })[0];
+    if(same){ if(!same.ckt && L.ckt){ same.ckt=at(L); same.ckts=L.ckts; } return; }
+    var one=add.filter(function(x){ return x.type===L.type && L.type!=='other' && !/^(range|cooktop|oven)$/.test(L.type); })[0];
+    if(one){ one.qty=(+one.qty||1)+(+L.qty||1); one.name+=' + '+(L.name||''); one.ckts=one.ckts.concat(L.ckts); one.ckt=[one.ckt,at(L)].filter(Boolean).join(', '); if(+L.va && !+one.va) one.va=L.va; return; }
+    L.ckt=at(L); add.push(L); });
+  job.loads=main.concat(add);
+  return true;
+}
 async function aiReadWith(text, model){
   var content=[];
   if(survey){ if(survey.kind==='pdf') content.push({type:'document',source:{type:'base64',media_type:'application/pdf',data:survey.b64}}); else content.push({type:'image',source:{type:'base64',media_type:survey.media,data:survey.b64}}); }
   photos.forEach(function(p,i){ if(p.label) content.push({type:'text',text:'Picture '+(i+1)+': '+p.label}); content.push({type:'image',source:{type:'base64',media_type:p.media,data:p.b64}}); });
+  var SP=schedPics();
+  if(SP.length) content.push({type:'text',text:'Picture'+(SP.length>1?'s ':' ')+SP.map(function(i){ return i+1; }).join(', ')+(SP.length>1?' are panel schedules — they are':' is a panel schedule — it is')+' written out separately: return "panels": [] and leave out loads that only come from a schedule (nameplate loads still go in). Still use the schedules for panelBrand, hasPool and flags.'});
   content.push({type:'text',text:'Transcript:\n'+(text||'(none)')+'\n\nAlready heard:\n'+JSON.stringify(job.v)+'\n\nReturn the JSON.'});
   var r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
     headers:{'content-type':'application/json','x-api-key':getKey(),'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-    body:JSON.stringify({model:model,max_tokens:3000,system:aiPrompt(),messages:[{role:'user',content:content}]})});
+    body:JSON.stringify({model:model,max_tokens:6000,system:aiPrompt(),messages:[{role:'user',content:content}]})});
   var j=await r.json().catch(function(){return null;});
   if(!r.ok) throw new Error((j&&j.error&&j.error.message)||('HTTP '+r.status));
   var txt=(j&&j.content||[]).map(function(c){return c.text||'';}).join('');
-  var data=parseJSON(txt); if(!data) throw new Error('unexpected reply');
+  var data=parseJSON(txt); if(!data) throw new Error(j&&j.stop_reason==='max_tokens'?'the answer was cut off — too much to read at once':'unexpected reply');
   var known={}; G.FIELDS.forEach(function(f){ known[f.key]=f; });
   Object.keys(data.fields||{}).forEach(function(k){
     var f=known[k], val=data.fields[k]; if(!f || val==null || val==='') return;
@@ -1185,14 +1287,10 @@ async function aiReadWith(text, model){
   });
   (data.flags||[]).forEach(function(s){ if(typeof s==='string') job.aiFlags.push(s); });
   job.loads=(Array.isArray(data.loads)?data.loads:[]).filter(function(L){ return L && G.LOAD_TYPES.indexOf(L.type)>=0; });
-  job.panels=(Array.isArray(data.panels)?data.panels:[]).filter(function(pn){ return pn && Array.isArray(pn.circuits) && pn.circuits.length; })
-    .map(function(pn){ return { name:String(pn.name||'Panel'), main:pn.main?String(pn.main):'', brand:pn.brand?String(pn.brand):'', spaces:+pn.spaces||null,
-      circuits:pn.circuits.map(function(c){ var r={ ckt:String(c.ckt==null?'':c.ckt), label:String(c.label==null?'':c.label), amps:+c.amps||null, poles:+c.poles||null };
-        if(+c.sys>=1 && +c.sys<=4) r.sys=+c.sys; if(/air ?handler|condenser/i.test(c.role||'')) r.role=/air/i.test(c.role)?'air handler':'condenser'; if(c.feeds===true) r.feeds=true; return r; }) }; });
-  schedEdit=-1;
+  if(!schedPics().length){ job.panels=normPanels(data.panels); schedEdit=-1; }
   // what each picture shows, for the photo checklist (the survey isn't counted: pictures are sent after it)
   (Array.isArray(data.shots)?data.shots:[]).forEach(function(x){ var i=(+x.picture||0)-1, t=SHOT_TAGS.filter(function(y){ return y[0]===x.kind; })[0];
-    if(photos[i] && SHOT_NAMES[x.kind]){ photos[i].kind=x.kind; if(t && (!photos[i].label || /\?$/.test(photos[i].label) || photos[i].fromVideo)) photos[i].label=t[1]; } });
+    if(photos[i] && SHOT_NAMES[x.kind]){ photos[i].kind=x.kind; photos[i].kinds=(photos[i].kinds||[]).concat(photos[i].kinds&&photos[i].kinds.indexOf(x.kind)>=0?[]:[x.kind]); if(t && (!photos[i].label || /\?$/.test(photos[i].label) || photos[i].fromVideo)) photos[i].label=t[1]; } });
   renderShotList();
 }
 /* DOUBLE CHECK — after the full read, every required field that is still blank gets one short, focused question:
@@ -1884,7 +1982,7 @@ function keyName(k){ var m;
   if((m=/^ac:(\d|\?)$/.exec(k))) return m[1]==='?'?'AC (which system?)':'AC '+m[1];
   if((m=/^type:(\w+)$/.exec(k))) return LOAD_NAMES[m[1]]||m[1];
   if(k==='pool') return 'Pool equipment'; if(/^x:/.test(k)) return k.slice(2)||'Other load';
-  return ({general:'Lights / plugs (in the sq ft)', spare:'Spare / space', feed:'Feeds another panel'})[k]||''; }
+  return ({general:'Lights / plugs (in the sq ft)', spare:'Spare / space', feed:'Feeds another panel', gen:'Generator / inlet breaker (not a load)'})[k]||''; }
 function mgdKeysOf(d){
   return [].slice.call(d.querySelectorAll('input[type=checkbox][id^="mgd_"]:checked,input[type=checkbox][id^="xmgd_"]:checked')).map(function(c){ var id=c.id, m;
     if((m=/^mgd_ahu(\d)$/.exec(id))) return 'ac:'+m[1];
@@ -1898,33 +1996,42 @@ function mgdKeysOf(d){
 // 'on' / 'shed' / 'gas' / '' (not a load, or the calc hasn't run)
 function keyStatus(k, gas){
   if(gas) return 'gas';
-  if(!k || k==='general' || k==='spare' || k==='feed' || k==='ac:?') return '';
+  if(!k || k==='general' || k==='spare' || k==='feed' || k==='gen' || k==='ac:?') return '';
   var mk=pkg.lc&&pkg.lc.mgdKeys; if(!mk) return '';
   return mk.indexOf(k)>=0 ? 'shed' : 'on';
 }
 function acSystems(){ var n=[]; for(var i=1;i<=4;i++) if(!isBlank(job.v['ahu'+i])) n.push(i); return n; }
 var HVAC_RE=/\b(a\/?c|ac|cond(?:enser)?|air ?cond\w*|air ?handler|a\/?h|ahu|hvac|heat ?pump|heat ?strips?|strip ?heat|electric heat|furnace|fan ?coil|blower|compressor)\b/i;
 var KEY_WORDS=[[/air ?compressor/i,'x'],[/mini ?split/i,'x'],[/mini ?fridge/i,'type:mini'],[/compactor/i,'type:comp'],
+  [/surge|smoke|washer(?!.*dish)|laundry/i,'general'],[/generator|\bgen\b|inlet|interlock/i,'gen'],[/hood/i,'type:rh'],[/\bice\b/i,'type:ice'],
   [/water ?heater|\bw\/?h\b|\bhwh\b|hot ?water|tankless/i,'type:wh'],[/dryer/i,'type:dryer'],[/micro/i,'type:mw'],[/cook ?top/i,'type:cooktop'],[/oven/i,'type:oven'],[/range|stove/i,'type:range'],
-  [/dish ?wash|\bd\/?w\b/i,'type:dw'],[/disposal|\bdisp\b/i,'type:disp'],[/fridge|refrig/i,'type:ref'],[/freezer/i,'type:frz'],[/\bev\b|car charger|tesla|\bevse\b/i,'type:car'],
+  [/dish ?wash|\bdisw|\bd\/?w\b/i,'type:dw'],[/disposal|\bdisp\b/i,'type:disp'],[/fridge|refrig/i,'type:ref'],[/freezer/i,'type:frz'],[/\bev\b|car charger|tesla|\bevse\b/i,'type:car'],
   [/golf/i,'type:golf'],[/well/i,'type:well'],[/hot ?tub/i,'type:htub'],[/jacuzzi|jetted|whirlpool/i,'type:jac'],[/pool|\bspa\b/i,'pool'],[/irrigation|sprinkler/i,'type:irr'],
   [/elevator/i,'type:elev'],[/boat ?lift/i,'type:lift'],[/septic|lift station|grinder/i,'type:sept'],[/shutter/i,'type:shut'],[/\bgate\b/i,'type:gate'],[/dehumid/i,'type:dehum'],
   [/wine/i,'type:wine'],[/central ?vac|vacuum/i,'type:cvac'],[/softener/i,'type:soft'],[/garage door|\bgdo\b/i,'type:gdo'],[/fountain/i,'type:fpump'],[/landscape/i,'type:land']];
 function cktNums(s){ return String(s==null?'':s).split(/[^0-9]+/).filter(Boolean); }
 function sameCkt(a,b){ var x=cktNums(a), y=cktNums(b); return x.length && y.length && x.some(function(k){ return y.indexOf(k)>=0; }); }
+// Circuit numbers repeat from panel to panel, so a load remembers which panel each of its circuits is on.
+function panelOf(c){ return (job.panels||[]).filter(function(pn){ return pn.circuits.indexOf(c)>=0; })[0]||null; }
+function loadRefs(L){ return Array.isArray(L.ckts)&&L.ckts.length ? L.ckts : [{ p:L.panel||'', c:L.ckt }]; }
+function loadOn(L, c){ var pn=panelOf(c), multi=(job.panels||[]).length>1;
+  return loadRefs(L).some(function(e){ return e.c && sameCkt(e.c, c.ckt) && (!pn || (e.p ? e.p===pn.name : !multi)); }); }
 // What a circuit is, and why: {key, role ('condenser'|'air handler'|''), how ('you'|'AI'|'label'|'')}
 function cktLink(c){
   var lab=String(c.label||'').trim(), low=lab.toLowerCase(), role='', m;
-  if(HVAC_RE.test(lab) && !/air ?compressor|mini ?split/i.test(lab)) role=/air ?handler|\ba\/?h\b|ahu|furnace|fan ?coil|strip|heat\b|blower/i.test(lab)?'air handler':'condenser';
+  var ahAny=(job.panels||[]).some(function(pn){ return pn.circuits.some(function(x){ return /air ?handler|\bahu\b|\ba\/?h\b|handler/i.test(x.label||''); }); });
+  var acComp=/air ?compressor/i.test(lab) && (ahAny || /#\s*\d/.test(lab));   // "AIR COMPRESSOR #1" next to "AIR HANDLER #1" is the AC condenser
+  if(c.gen) return { key:'gen', role:'', how:'AI' };
+  if(HVAC_RE.test(lab) && (acComp || !/air ?compressor|mini ?split/i.test(lab))) role=/air ?handler|\ba\/?h\b|ahu|furnace|fan ?coil|strip|heat\b|blower/i.test(lab)?'air handler':'condenser';
   if(c.role) role=c.role;
   if(c.link) return { key:c.link==='x'?'x:'+low:c.link, role:/^ac:/.test(c.link)?role:'', how:'you' };
   if(/^(spare|space|blank|empty|-+)?$/i.test(lab) && !c.amps || /^(spare|space)\b/i.test(lab)) return { key:'spare', role:'', how:'label' };
   if(/pool ?(sub ?)?panel|spa panel/i.test(lab)) return { key:'pool', role:'', how:'label' };
   if(c.feeds || /sub ?-?panel|\bpanel\b|\bfeeds?\b|feeder|\bsub\b|load ?center/i.test(lab)) return { key:'feed', role:'', how:c.feeds?'AI':'label' };
-  var L=(job.loads||[]).filter(function(x){ return x.ckt && sameCkt(x.ckt, c.ckt); })[0];
+  var L=(job.loads||[]).filter(function(x){ return loadOn(x, c); })[0];
   if(L) return { key:loadKey(L), role:'', how:'AI' };
   if(c.sys) return { key:'ac:'+c.sys, role:role, how:'AI' };
-  if(role){ var sys=acSystems(); m=/(?:a\/?c|ac|ahu|a\/?h|hvac|cond\w*|unit|sys(?:tem)?|handler|heat ?pump|#)\s*-?\s*#?\s*(\d)\b/i.exec(lab);
+  if(role){ var sys=acSystems(); m=/(?:a\/?c|ac|ahu|a\/?h|hvac|cond\w*|compressor|unit|sys(?:tem)?|handler|heat ?pump|#)\s*-?\s*#?\s*(\d)\b/i.exec(lab);
     return { key: m && +m[1]<=4 ? 'ac:'+m[1] : sys.length<=1 ? 'ac:'+(sys[0]||1) : 'ac:?', role:role, how:'label' }; }
   for(var i=0;i<KEY_WORDS.length;i++) if(KEY_WORDS[i][0].test(lab)) return { key:KEY_WORDS[i][1]==='x'?'x:'+low:KEY_WORDS[i][1], role:'', how:'label' };
   if(c.poles===2 || +c.amps>=30) return { key:'', role:'', how:'' };   // a big circuit nobody can name
@@ -1956,7 +2063,7 @@ function schedIssues(){
     });
     // a feed to another panel counted as a load too
     pn.circuits.forEach(function(c, ci){ if(cktLink(c).key!=='feed') return;
-      (job.loads||[]).forEach(function(L, li){ if(L.ckt && sameCkt(L.ckt, c.ckt) || /sub ?-?panel|\bpanel\b/i.test(L.name||'')) out.push({ p:pi, c:ci, l:li, kind:'double', t:'“'+(L.name||L.type)+'” is a feed to another panel, but it was counted as a load too — remove it (that panel’s own loads are counted instead).' }); }); });
+      (job.loads||[]).forEach(function(L, li){ if(loadOn(L, c) || /sub ?-?panel|\bpanel\b/i.test(L.name||'')) out.push({ p:pi, c:ci, l:li, kind:'double', t:'“'+(L.name||L.type)+'” is a feed to another panel, but it was counted as a load too — remove it (that panel’s own loads are counted instead).' }); }); });
   });
   var seen={}; return out.filter(function(x){ var id=x.kind+'|'+x.p+'|'+x.c+'|'+(x.l==null?'':x.l); if(seen[id]) return false; seen[id]=1; return true; });
 }
@@ -1966,7 +2073,8 @@ function panelNotes(){
     pn.circuits.forEach(function(c){ var l=String(c.label||'').trim(); if(/^space\b|^blank$|^$/i.test(l) && !c.amps) space+=(c.poles||1); else { if(/^spare\b/i.test(l)) spare++; used+=(c.poles||cktNums(c.ckt).length||1); } });
     var open = +pn.spaces ? Math.max(0, +pn.spaces-used) : space;
     return { name:pn.name, brand:pn.brand||'', warn:pn.brand?G.panelFlags({panelBrand:pn.brand}):[], spare:spare, open:open, spaces:+pn.spaces||0,
-      feeds:pn.circuits.filter(function(c){ return cktLink(c).key==='feed'; }).map(function(c){ return c.label+' (ckt '+c.ckt+')'; }) }; });
+      feeds:pn.circuits.filter(function(c){ return cktLink(c).key==='feed'; }).map(function(c){ return c.label+' (ckt '+c.ckt+')'; }),
+      gens:pn.circuits.filter(function(c){ return cktLink(c).key==='gen'; }).map(function(c){ return 'ckt '+c.ckt; }) }; });
 }
 
 function lcRows(){
@@ -2007,16 +2115,17 @@ function sideOf(c){ var n=+(String(c.ckt).match(/\d+/)||[0])[0]; return n%2?'L':
 function cktNum(c){ return +(String(c.ckt).match(/\d+/)||[0])[0]; }
 function sideList(pn, side){ return pn.circuits.filter(function(c){ return sideOf(c)===side; }).sort(function(a,b){ return cktNum(a)-cktNum(b); }); }
 function linkOptions(cur){
-  var o=[['','Auto'],['general','Lights / plugs (in the sq ft)'],['spare','Spare / space'],['feed','Feeds another panel']];
+  var o=[['','Auto'],['general','Lights / plugs (in the sq ft)'],['spare','Spare / space'],['feed','Feeds another panel'],['gen','Generator / inlet breaker']];
   for(var i=1;i<=4;i++) o.push(['ac:'+i,'AC '+i+' (air handler or condenser)']);
   ['wh','range','cooktop','oven','dryer','ref','frz','dw','disp','mw','car','well','htub','jac','irr','elev','lift','sept','shut','gate','dehum','golf','wine','cvac','soft','gdo','fpump','land','comp','mini','ice','rh'].forEach(function(t){ o.push(['type:'+t, LOAD_NAMES[t]]); });
   o.push(['pool','Pool equipment'],['x','Other big load (needs VA)']);
   return o.map(function(x){ return '<option value="'+x[0]+'"'+(x[0]===(cur||'')?' selected':'')+'>'+esc(x[1])+'</option>'; }).join('');
 }
 function cktTag(c){
-  var k=cktLink(c), v=job.v, gas=({'type:dryer':v.dryer,'type:range':v.range,'type:wh':v.waterHeater})[k.key]==='gas' && c.poles!==2 || (job.loads||[]).some(function(L){ return L.gas && L.ckt && sameCkt(L.ckt,c.ckt); }), st=keyStatus(k.key, gas);
+  var k=cktLink(c), v=job.v, gas=({'type:dryer':v.dryer,'type:range':v.range,'type:wh':v.waterHeater})[k.key]==='gas' && c.poles!==2 || (job.loads||[]).some(function(L){ return L.gas && loadOn(L, c); }), st=keyStatus(k.key, gas);
   if(!k.key) return { t:'not in the load calc', col:'#EF4444', st:'' };
   if(k.key==='general'||k.key==='spare') return { t:'', col:'', st:'' };
+  if(k.key==='gen') return { t:'generator breaker', col:'#F59E0B', st:'' };
   var t=keyName(k.key)+(k.role?' · '+k.role:'')+(st==='shed'?' · shed':st==='on'?' · on':st==='gas'?' · gas':'');
   return { t:t, col:st==='shed'?'#F59E0B':st==='on'?'#10B981':k.key==='ac:?'?'#EF4444':'var(--text2)', st:st };
 }
@@ -2056,6 +2165,7 @@ function renderSched(){
     if(nt.spaces||nt.open) pl.push(nt.open+' open space'+(nt.open===1?'':'s')+(nt.spaces?' of '+nt.spaces:'')+(nt.spare?' · '+nt.spare+' spare breaker'+(nt.spare>1?'s':''):''));
     else if(nt.spare) pl.push(nt.spare+' spare breaker'+(nt.spare>1?'s':''));
     if(nt.feeds.length) pl.push('Feeds another panel (not counted as a load): '+esc(nt.feeds.join(', ')));
+    if(nt.gens.length) pl.push('<span style="color:#F59E0B">Generator breaker already in this panel ('+esc(nt.gens.join(', '))+') — is there an old generator, inlet or interlock? Find out what it feeds before tying in.</span>');
     if(pl.length) h+='<div class="hint">'+pl.join('<br>')+'</div>';
     h+='<div class="btnrow" style="margin-top:6px">'+(ed?'<button type="button" class="btn small" data-sa="done">✓ Done</button><button type="button" class="btn secondary small" data-sa="add" data-sp="'+pi+'">＋ Add circuit</button><button type="button" class="btn secondary small" data-sa="delPanel" data-sp="'+pi+'">Remove this panel</button>'
       :'<button type="button" class="btn secondary small" data-sa="edit" data-sp="'+pi+'">✎ Edit</button><button type="button" class="btn secondary small" onclick="saveSchedulePdf()">⎙ Panel schedule PDF</button>')+'</div></details>';
@@ -2076,14 +2186,14 @@ function schedChanged(){ job.confirmed=false; $('packageCard').style.display='no
 function addLoadFor(c){
   var k=cktLink(c), m;
   if(/^ac:/.test(k.key)) return;
-  var L={ name:String(c.label||'').trim()||keyName(k.key), qty:1, from:'schedule', ckt:c.ckt, added:true };
+  var pn=panelOf(c), L={ name:String(c.label||'').trim()||keyName(k.key), qty:1, from:'schedule', ckt:c.ckt, panel:pn?pn.name:'', added:true };
   if(k.key==='pool') L.type='pool_pump';
   else if((m=/^type:(\w+)$/.exec(k.key))) L.type=m[1];
   else { L.type='other'; L.va=+c.va||0; L.volts=c.poles===2?240:120;
     if(!L.va){ c.link='x'; schedEdit=job.panels.indexOf(job.panels.filter(function(pn){ return pn.circuits.indexOf(c)>=0; })[0]); setStatus('err','Type the VA from the nameplate for “'+c.label+'” — the load calc needs it for an extra load.',$('confirmStatus')); return; } }
   job.loads=(job.loads||[]).concat([L]);
 }
-function dropLoadsFor(c){ job.loads=(job.loads||[]).filter(function(L){ return !(L.added && L.ckt && sameCkt(L.ckt, c.ckt)); }); }
+function dropLoadsFor(c){ job.loads=(job.loads||[]).filter(function(L){ return !(L.added && loadOn(L, c)); }); }
 function schedInit(){
   var box=$('schedBox'); if(!box || box._wired) return; box._wired=true;
   box.addEventListener('click', function(e){
@@ -2108,7 +2218,7 @@ function schedInit(){
     if(f2==='amps') c.amps=+v2||null;
     else if(f2==='poles') c.poles=+v2||1;
     else if(f2==='va'){ c.va=+v2||null; if(c.va){ dropLoadsFor(c); addLoadFor(c); } }
-    else if(f2==='link'){ dropLoadsFor(c); c.link=v2||null; var k=cktLink(c); if(v2 && v2!=='x' && !/^ac:|general|spare|feed/.test(v2) && !keyInCalc(k.key)) addLoadFor(c); if(v2==='x' && c.va) addLoadFor(c); }
+    else if(f2==='link'){ dropLoadsFor(c); c.link=v2||null; var k=cktLink(c); if(v2 && v2!=='x' && !/^ac:|general|spare|feed|gen/.test(v2) && !keyInCalc(k.key)) addLoadFor(c); if(v2==='x' && c.va) addLoadFor(c); }
     else c[f2]=v2;
     schedChanged();
   });
