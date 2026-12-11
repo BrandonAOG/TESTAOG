@@ -1440,3 +1440,55 @@ test('panel schedule can be typed in by hand when there is no AI read', async ({
   await expect(page.locator('#schedBox')).toContainText('Water heater');
   expect(await page.evaluate(() => cktLink(job.panels[0].circuits[0]).key)).toBe('type:wh');
 });
+
+test('Load Calc changes come back: edit in the Load Calc, tap ✕ Walkthrough AI, and the load calc, PDFs and next open use your changes', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  test.setTimeout(150000);
+  await page.addInitScript(() => { if (window.top !== window) return; try { localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); } catch (e) {} window.AOGConfirm = () => Promise.resolve(true); });
+  const loads = [{ type: 'car', name: 'EV charger', va: 9600, volts: 240, qty: 1 }, { type: 'htub', name: 'Hot tub', va: 6000, volts: 240, qty: 1 }];
+  await page.route(/api\.anthropic\.com\/v1\/messages/, r => r.fulfill({ status: 200, contentType: 'application/json',
+    body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ fields: { sqft: 3600, ahu1: '5 ton / 10 kW', ahu2: '4 ton / 10 kW' }, loads, flags: [] }) }] }) }));
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  await page.evaluate(() => { job.v.managedLoads = ''; job.v.genKw = 26; job.src.genKw = 'typed'; renderSummary(); });
+  await confirmJob(page);
+  await expect(page.locator('#lcPdfOut button')).toHaveCount(2, { timeout: 40000 });
+  const auto = await page.evaluate(() => pkg.lc.autoShed.ids);
+  expect(auto[0]).toMatch(/^mgd_ahu\d$/);
+  // 1) opened and only looked at: nothing is taken
+  await page.evaluate(() => { window.AOGConfirm = () => Promise.resolve(true); sendTo('load-calcs'); });
+  await page.waitForURL(/\/load-calcs\/$/, { waitUntil: 'domcontentloaded' }); await page.waitForTimeout(2500);
+  for (const id of auto) await expect(page.locator('#' + id)).toBeChecked();          // the load shed Walkthrough AI picked is in the opened Load Calc too
+  await page.locator('#aog-wt-back').click();
+  await page.waitForURL(/\/genpack\/$/, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#lcPdfOut button')).toHaveCount(2, { timeout: 40000 });
+  expect(await page.evaluate(() => !!job.lcSnap)).toBe(false);
+  await expect(page.locator('#lcOut')).not.toContainText('Using the changes you made');
+  // 2) a real change: square feet up, AC 1 no longer shed
+  await page.evaluate(() => { window.AOGConfirm = () => Promise.resolve(true); sendTo('load-calcs'); });
+  await page.waitForURL(/\/load-calcs\/$/, { waitUntil: 'domcontentloaded' }); await page.waitForTimeout(2500);
+  await page.evaluate(() => { const e = document.getElementById('sqft'); e.value = '5200'; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true }));
+    const m = document.getElementById('mgd_ahu1'); if (m.checked) m.click(); });
+  await page.waitForTimeout(900);                                                    // the Load Calc's own autosave
+  await page.locator('#aog-wt-back').click();
+  await page.waitForURL(/\/genpack\/$/, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#lcOut')).toContainText('Using the changes you made in the Load Calc', { timeout: 20000 });
+  expect(await page.evaluate(() => job.lcSnap.fields.sqft.v)).toBe('5200');
+  await expect(page.locator('#lcOut')).not.toContainText('Load management picked for you');   // your load shed, not a new pick
+  await expect(page.locator('#lcPdfOut button').first()).toBeVisible({ timeout: 40000 });
+  expect(await page.evaluate(() => (pkg.lc.mgdKeys || []).indexOf('ac:1'))).toBe(-1);
+  // 3) opening it again opens your changes, not a fresh fill
+  await page.evaluate(() => { window.AOGConfirm = () => Promise.resolve(true); sendTo('load-calcs'); });
+  await page.waitForURL(/\/load-calcs\/$/, { waitUntil: 'domcontentloaded' }); await page.waitForTimeout(2500);
+  await expect(page.locator('#sqft')).toHaveValue('5200');
+  await page.locator('#aog-wt-back').click();
+  await page.waitForURL(/\/genpack\/$/, { waitUntil: 'domcontentloaded' });
+  // 4) the summary changes after: it says so; "Use the walk-through" drops them
+  await expect(page.locator('#lcOut')).toContainText('Using the changes you made in the Load Calc', { timeout: 20000 });
+  await page.evaluate(() => { job.v.sqft = 3000; saveJob(); buildPackage(); });
+  await expect(page.locator('#lcOut')).toContainText('changed since then', { timeout: 20000 });
+  await page.evaluate(() => { window.AOGConfirm = () => Promise.resolve(true); });
+  await page.locator('#lcOut').getByRole('button', { name: '↺ Use the walk-through instead' }).click();
+  await expect(page.locator('#lcOut')).not.toContainText('Using the changes you made', { timeout: 20000 });
+  expect(await page.evaluate(() => !!job.lcSnap)).toBe(false);
+});

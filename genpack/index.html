@@ -378,6 +378,7 @@ function loadJob(){
   if (Object.keys(job.v).length) { renderSummary(); }
   renderGps(); renderProp();
   autoEstimate();
+  takeLcEdits();
   if (job.confirmed) buildPackage();
   loadJobMedia();
   setTimeout(pruneJobs, 3000);   // after the page is up
@@ -1704,6 +1705,35 @@ function savePickExcel(){
 }
 
 /* Load calc: run the hub's own calculator in a hidden frame (it never saves from here). */
+/* THE TECH'S OWN LOAD CALC CHANGES. "Open the full Load Calc" hands it the walk-through's numbers; anything the tech
+   changes there is saved by the Load Calc itself (its autosave). Coming back, that saved copy is taken for this job —
+   if it's newer than the trip and it's the same customer — and the hidden load calc, the PDFs and the package run on it
+   instead of re-filling from the walk-through. Opening the Load Calc again opens those changes, not a fresh fill.
+   The Load Calc app itself is not changed: this only reads and writes its saved copy. */
+var LC_SAVE_KEY='aog_loadcalc_autosave_v1';
+function lcStamp(){ return JSON.stringify([job.v, job.loads||[]]); }
+function lcSent(){ job.lcSentAt=Date.now(); job.lcSentFrom=job.lcSnap?job.lcSnapFrom:lcStamp(); job.lcBase=job.lcSnap?null:(pkg.lcBase||null); saveJob(); }
+function lcSameJob(f){ var a=function(x){ return String(x||'').toLowerCase().replace(/[^a-z0-9]/g,''); }, co=f.j_co&&f.j_co.v, ad=f.j_addr&&f.j_addr.v;
+  if(job.v.customer && co && a(co)!==a(job.v.customer)) return false;
+  if(job.v.address && ad && a(ad).slice(0,8)!==a(job.v.address).slice(0,8)) return false;
+  return true; }
+function lcEdited(f, base){ if(!base) return true;
+  return Object.keys(f).some(function(id){ if(/^j_/.test(id)) return false; var x=f[id], y=base[id]; if(!y) return !!(x && (x.c || (x.v && x.v!=='0'))); return JSON.stringify(x)!==JSON.stringify(y); }); }
+// Returns true when a new set of changes was taken.
+function takeLcEdits(){
+  if(!job.lcSentAt) return false;
+  var snap=null; try{ snap=JSON.parse(localStorage.getItem(LC_SAVE_KEY)||'null'); }catch(e){}
+  if(!snap || !snap.fields || !(snap.ts>job.lcSentAt) || (job.lcSnap && snap.ts<=job.lcSnapAt) || !lcSameJob(snap.fields)) return false;
+  if(!job.lcSnap && !lcEdited(snap.fields, job.lcBase)) return false;   // opened and looked at, nothing changed
+  job.lcSnap={ fields:snap.fields, rows:snap.rows, ts:snap.ts }; job.lcSnapAt=snap.ts; job.lcSnapFrom=job.lcSentFrom||lcStamp();
+  saveJob(); return true;
+}
+function dropLcEdits(){
+  confirmBox('Drop the changes you made in the Load Calc and go back to what the walk-through read?', 'LOAD CALC', 'Use the walk-through').then(function(ok){
+    if(!ok) return; job.lcSnap=null; job.lcSnapAt=null; job.lcSnapFrom=null; saveJob(); if(job.confirmed) buildPackage(); });
+}
+window.addEventListener('pageshow', function(e){ if(e.persisted && takeLcEdits() && job.confirmed) buildPackage(); });
+document.addEventListener('visibilitychange', function(){ if(document.visibilityState==='visible' && takeLcEdits() && job.confirmed) buildPackage(); });
 function runLoadCalc(){
   var fr=$('lcFrame'); pkg.lc=null;
   $('lcOut').innerHTML='<div class="status"><span class="spin"></span><span>Running the load calculator…</span></div>';
@@ -1712,7 +1742,9 @@ function runLoadCalc(){
       try{
         var w=fr.contentWindow, d=fr.contentDocument;
         if(!w.AOGFill) throw new Error('fill helper missing');
-        var missed=w.AOGFill.apply(d, G.opsLoadCalc(job.v, job.loads));
+        var mine=!!(job.lcSnap && typeof w.aogApplySnapshot==='function');
+        var missed= mine ? (w.aogApplySnapshot(job.lcSnap), []) : w.AOGFill.apply(d, G.opsLoadCalc(job.v, job.loads));
+        pkg.lcMine=mine;
         if(typeof w.calc==='function') w.calc();
         var t=function(id){ var e=d.getElementById(id); return e?(e.textContent||'').trim():''; };
         var read=function(){ return { gen:t('s_gen'), dem:t('s_dem'), amps:t('s_amps'), svc:t('s_svc'), neut:t('s_neut'), feed:t('s_feed'), nwire:t('s_nwire'), egc:t('s_egc'), gec:t('s_gec') }; };
@@ -1753,20 +1785,20 @@ function autoShed(w, d, read, targetKw){
     var k=c.id.slice(4); if(chk('gas_'+k)) return; var q=el('qty_'+k)?gv('qty_'+k):1; if(q>0) other.push({ id:c.id, name:({dry:'Dryer',range:'Range',cooktop:'Cooktop',oven:'Wall oven'})[k.replace(/_?\d+$/,'')]||k, va:gv('va_'+k)*q }); });
   [].slice.call(d.querySelectorAll('input[id^="xmgd_"]')).forEach(function(c){ var n=c.id.slice(5); if(chk('xgas_'+n)) return; other.push({ id:c.id, name:(el('xname_'+n)||{}).value||'Load', va:gv('xva_'+n)*(gv('xqty_'+n)||1) }); });
   other=other.filter(function(o){ return o.va>0; }).sort(function(a,b){ return b.va-a.va; });
-  var shed=[], kw=genKwOf(read().gen);
+  var shed=[], ids=[], kw=genKwOf(read().gen);
   ac.concat(other).some(function(c){
     if(kw && kw<=targetKw) return true;
     var e=el(c.id); if(!e) return false;
     e.checked=true; if(c.pool && typeof w.setPoolManaged==='function') w.setPoolManaged(true); else if(typeof w.calc==='function') w.calc();
-    shed.push(c.name+' ('+Math.round(c.va).toLocaleString()+' VA)'); kw=genKwOf(read().gen);
+    shed.push(c.name+' ('+Math.round(c.va).toLocaleString()+' VA)'); ids.push(c.id); kw=genKwOf(read().gen);
     return false;
   });
-  return { shed:shed, kw:kw, fits: kw && kw<=targetKw };
+  return { shed:shed, ids:ids, kw:kw, fits: kw && kw<=targetKw };
 }
 async function lcPdfs(w, d, mgd, read){
   pkg.lc.autoShed=null;
   var target=+job.v.genKw||0;
-  if(!mgd.length && target && genKwOf(pkg.lc.gen)>target){
+  if(!pkg.lcMine && !mgd.length && target && genKwOf(pkg.lc.gen)>target){
     var r=autoShed(w, d, read, target);
     if(r.shed.length){
       pkg.lc.unmanagedGen=pkg.lc.gen; var keep={missed:pkg.lc.missed, std:pkg.lc.std};
@@ -1775,7 +1807,9 @@ async function lcPdfs(w, d, mgd, read){
       renderLC();
     }
   }
-  pkg.lc.mgdKeys=mgdKeysOf(d); renderLC();
+  pkg.lc.mgdKeys=mgdKeysOf(d);
+  if(!pkg.lcMine && typeof w.aogSnapshot==='function'){ try{ pkg.lcBase=w.aogSnapshot().fields; }catch(e){} }   // what the opened Load Calc will start from, to tell real edits apart
+  renderLC();
   if(typeof w.aogPdfBytes!=='function'){ $('lcPdfOut').innerHTML='<div class="hint">This Load Calc version can’t hand its PDF to Walkthrough AI — use “Open the full Load Calc” and ⎙ PDF.</div>'; return; }
   $('lcPdfOut').innerHTML='<div class="status"><span class="spin"></span><span>Making the load calc PDF'+(mgd.length?'s (managed and unmanaged)':'')+'…</span></div>';
   try{
@@ -1810,7 +1844,11 @@ function renderLC(){
   var warn = minKw && +v.genKw && +v.genKw < minKw;
   var h='<div class="lcres">'+[['Min. generator',lc.gen],['Demand VA',lc.dem],['Amps',lc.amps],['Service',lc.svc+' A'],['Feeder',lc.feed],['Neutral',lc.nwire],['EGC',lc.egc],['GEC',lc.gec]]
     .map(function(x){ return '<div><span>'+esc(x[0])+'</span><b>'+esc(x[1]||'—')+'</b></div>'; }).join('')+'</div>';
-  if(dflt.length) h+='<div class="gate" style="margin-top:10px">Ran on the calculator\'s defaults for: '+esc(dflt.join(', '))+'. Add them on the summary (or read the panel schedules and nameplates with AI) before trusting the minimum.</div>';
+  if(job.lcSnap){ var stale=job.lcSnapFrom && job.lcSnapFrom!==lcStamp();
+    h+='<div class="'+(stale?'gate':'hint')+'" style="margin-top:10px"><b>✎ Using the changes you made in the Load Calc</b> ('+esc(new Date(job.lcSnapAt||0).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))+'). '+
+      (stale?'The summary or loads changed since then — those changes are <b>not</b> in it. Open the Load Calc to add them, or go back to what the walk-through read.':'Load shed is what you set there.')+
+      ' <button type="button" class="btn secondary small" onclick="dropLcEdits()">↺ Use the walk-through instead</button></div>'; }
+  if(dflt.length && !job.lcSnap) h+='<div class="gate" style="margin-top:10px">Ran on the calculator\'s defaults for: '+esc(dflt.join(', '))+'. Add them on the summary (or read the panel schedules and nameplates with AI) before trusting the minimum.</div>';
   if(lc.autoShed) h+='<div class="'+(lc.autoShed.fits?'hint':'err')+'" style="margin-top:8px"><b>Load management picked for you</b> to fit the '+esc(v.genKw)+' kW on the contract: '+esc(lc.autoShed.shed.join(' → '))+'. '+
     (lc.autoShed.fits?'Check that many load-shed modules are on the estimate.':'Even with all of these shed it still needs '+esc(lc.gen)+' — the generator is too small.')+'</div>';
   else if(!lc.managed && !(+v.genKw)) h+='<div class="hint" style="margin-top:8px">No generator size on the contract yet, so no managed sheet — add the kW on the summary and the managed sheet sheds the AC first, then the next biggest loads, until it fits.</div>';
@@ -2120,16 +2158,17 @@ var FORM_KEYS = { 'site-visit':'aog_permitting_info_v1', 'pre-checklist':'aog-au
 var FORM_NAMES = { 'site-visit':'Site Visit', 'pre-checklist':'Pre-Install Checklist', 'gas-install':'Gas Installation', 'elect-install':'Electrical Installation', 'load-calcs':'Load Calculation' };
 function opsFor(target){
   var ctx={layout:job.layout, checks:pkg.checks};
-  return { 'site-visit':G.opsSiteVisit, 'pre-checklist':G.opsPreChecklist, 'gas-install':G.opsGasInstall, 'elect-install':G.opsElectInstall, 'load-calcs':function(v){ return G.opsLoadCalc(v, job.loads); } }[target](job.v, ctx);
+  return { 'site-visit':G.opsSiteVisit, 'pre-checklist':G.opsPreChecklist, 'gas-install':G.opsGasInstall, 'elect-install':G.opsElectInstall, 'load-calcs':function(v){ return G.opsLoadCalc(v, job.loads).concat(((pkg.lc&&pkg.lc.autoShed&&pkg.lc.autoShed.ids)||[]).map(function(id){ return { id:id, check:true, label:'Load shed picked by Walkthrough AI' }; })); } }[target](job.v, ctx);
 }
 function sendTo(target){
   if(!job.confirmed){ setStatus('err','Confirm the summary first.',$('pkgStatus')); return; }
-  confirmBox('Open the '+FORM_NAMES[target]+' filled in for '+(job.v.customer||'this job')+'? It replaces the '+FORM_NAMES[target]+' draft saved on this device.', 'FILL '+FORM_NAMES[target].toUpperCase(), 'Fill it').then(function(ok){
+  confirmBox(target==='load-calcs' && job.lcSnap ? 'Open the Load Calc for '+(job.v.customer||'this job')+' with the changes you made in it?' : 'Open the '+FORM_NAMES[target]+' filled in for '+(job.v.customer||'this job')+'? It replaces the '+FORM_NAMES[target]+' draft saved on this device.', 'FILL '+FORM_NAMES[target].toUpperCase(), 'Fill it').then(function(ok){
     if(!ok) return;
     try{
+      if(target==='load-calcs'){ lcSent(); if(job.lcSnap){ localStorage.setItem(FORM_KEYS[target], JSON.stringify(Object.assign({}, job.lcSnap, { ts:Date.now() }))); localStorage.removeItem('aog_genpack_fill'); throw 'mine'; } }
       localStorage.removeItem(FORM_KEYS[target]);
       localStorage.setItem('aog_genpack_fill', JSON.stringify({ target:target, ts:Date.now(), job:(job.v.customer||'')+(job.v.address?' · '+job.v.address:''), ops:opsFor(target) }));
-    }catch(e){ setStatus('err','Couldn’t hand off to the form (storage full?).',$('pkgStatus')); return; }
+    }catch(e){ if(e==='mine'){ saveJob(); try{ sessionStorage.setItem('aog_from_walkthrough', JSON.stringify({ target:target, ts:Date.now() })); }catch(x){} location.href='../'+target+'/'; return; } setStatus('err','Couldn’t hand off to the form (storage full?).',$('pkgStatus')); return; }
     try{ sessionStorage.setItem('aog_from_walkthrough', JSON.stringify({ target:target, ts:Date.now() })); }catch(e){}
     location.href='../'+target+'/';
   });
@@ -2145,8 +2184,10 @@ function fillAll(forPackage){
     if(!ok) return false;
     var forms={};
     try{
-      targets.forEach(function(t){ forms[t]=opsFor(t); });
-      targets.forEach(function(t){ localStorage.removeItem(FORM_KEYS[t]); });
+      targets.forEach(function(t){ if(!(t==='load-calcs' && job.lcSnap)) forms[t]=opsFor(t); });
+      targets.forEach(function(t){ if(t==='load-calcs' && job.lcSnap) localStorage.setItem(FORM_KEYS[t], JSON.stringify(Object.assign({}, job.lcSnap, { ts:Date.now() })));   // keep the tech's own Load Calc changes
+        else localStorage.removeItem(FORM_KEYS[t]); });
+      lcSent(); saveJob();
       localStorage.setItem('aog_genpack_fill_all', JSON.stringify({ ts:Date.now(), job:(job.v.customer||'')+(job.v.address?' · '+job.v.address:''), forms:forms }));
     }catch(e){ setStatus('err','Couldn’t hand off to the forms (storage full?).',$('pkgStatus')); return false; }
     $('fillAllOut').innerHTML='<div class="hint" style="color:#22c55e"><b>✓ '+targets.length+' forms are filled</b> — open any of them (today) and it’s ready to check: '+
