@@ -1551,6 +1551,7 @@ test('panel schedules get their own AI call; the real Panel A / Square D schedul
   expect(keys['Panel A 27,29']).toBe('type:wh');
   expect(keys['Panel A 22']).toBe('type:ref');
   expect(keys['Panel A 37']).toBe('type:gdo');
+  expect(keys['Panel 2 1,3']).toBe('ac:2 air handler');                 // "A/C Handler" with no number pairs with #2, the system missing its air handler
   expect(keys['Panel 2 2,4']).toBe('type:cooktop');
   expect(keys['Panel 2 9']).toBe('type:dw');
   expect(keys['Panel 2 14']).toBe('general');
@@ -1565,4 +1566,82 @@ test('panel schedules get their own AI call; the real Panel A / Square D schedul
   // nothing big is left unnamed; what isn't in the calc is listed to add
   await expect(page.locator('#schedBox')).not.toContainText('a big circuit that isn’t in the load calc');
   await expect(page.locator('#schedBox')).toContainText('(Wine cooler) isn’t in the load calc');
+});
+
+test('nameplates: AC size is decoded from the model number into AHU 1/2, an unreadable plate asks for a retake', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await page.addInitScript(() => { if (window.top !== window) return; try { localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); localStorage.removeItem('aog_genpack_job_v1'); } catch (e) {} });
+  const nameplates = [{ picture: 1, kind: 'condenser', brand: 'Trane', model: '4TTR4036L1000A', tons: 3, sys: 1 }, { picture: 2, kind: 'air handler', brand: 'Trane', model: 'TEM4A0C36', kw: 10, sys: 1 },
+    { picture: 3, kind: 'condenser', brand: 'Goodman', model: 'GSX160481' }, { picture: 4, kind: 'condenser', readable: false, sys: 3 }];
+  await page.route(/api\.anthropic\.com\/v1\/messages/, r => r.fulfill({ status: 200, contentType: 'application/json',
+    body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ fields: {}, loads: [], nameplates, flags: [] }) }] }) }));
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  const v = await page.evaluate(() => [job.v.ahu1, job.v.ahu2, job.src.ahu1]);
+  expect(v[0]).toBe('3 ton / 10 kW');
+  expect(v[1]).toBe('4 ton');                                                      // decoded here from GSX160481
+  await expect(page.locator('#flagList')).toContainText('AC 2 size 4 ton decoded from model GSX160481');
+  await expect(page.locator('#flagList')).toContainText('Retake the condenser nameplate (picture 4)');
+});
+
+test('retake: a picture whose writing can’t be read is marked RETAKE on site', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await page.addInitScript(() => { if (window.top !== window) return; try { localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); localStorage.removeItem('aog_genpack_job_v1'); } catch (e) {} });
+  await page.route(/api\.anthropic\.com\/v1\/messages/, r => r.fulfill({ status: 200, contentType: 'application/json',
+    body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ 1: { kinds: ['schedule'], retake: 'bottom half of the schedule cut off' }, 2: { kinds: ['meter'], retake: null } }) }] }) }));
+  expect(await open(page, '/genpack/')).toEqual([]);
+  const png = await page.evaluate(() => { const cv = document.createElement('canvas'); cv.width = 200; cv.height = 150; cv.getContext('2d').fillRect(0, 0, 50, 50); return cv.toDataURL('image/jpeg').split(',')[1]; });
+  await page.setInputFiles('#photoInput', [0, 1].map(i => ({ name: 'p' + i + '.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(png, 'base64') })));
+  await expect(page.locator('#shotList')).toContainText('Retake picture 1 (Panel schedule): bottom half of the schedule cut off', { timeout: 15000 });
+  await expect(page.locator('#photoRow .thumb .rt')).toHaveCount(1);
+  expect(await page.evaluate(() => [photos[0].kind, photos[1].kind])).toEqual(['schedule', 'meter']);
+});
+
+test('gas meter: natural gas load against the meter’s rating is flagged on the summary', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await page.waitForFunction(() => { try { return G.fullLoadBtu({ fuel: 'ng', genBrand: 'Generac', genKw: 26 }) > 0; } catch (e) { return false; } }, null, { timeout: 15000 });
+  const r = await page.evaluate(() => { job.v = { fuel: 'ng', genBrand: 'Generac', genKw: 26, existingAppliances: 'tankless water heater, range' }; job.src = {};
+    const none = gasMeterCheck();
+    job.v.ngMeterCfh = 250; job.gasLoads = [{ name: 'water heater, tankless', btu: 199900 }];
+    const over = gasMeterCheck(), need = gasMeterNeed();
+    job.v.ngMeterCfh = 1000; const ok = gasMeterCheck();
+    return { none: none && none.t, over: over && over.t, ok, read: need.apps.filter(a => a.read).length };
+  });
+  expect(r.none).toContain('Gas meter size not known');
+  expect(r.over).toContain('Gas meter looks too small');
+  expect(r.over).toContain('vs a 250 cfh meter');
+  expect(r.read).toBe(1);                         // the tankless from its nameplate, not the estimate
+  expect(r.ok).toBeNull();
+});
+
+test('no signal: a read tapped offline runs by itself when signal comes back', async ({ page, context }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await page.addInitScript(() => { if (window.top !== window) return; try { localStorage.setItem('aog_anthropic_key', 'sk-ant-test'); localStorage.removeItem('aog_genpack_job_v1'); } catch (e) {} });
+  let calls = 0;
+  await page.route(/api\.anthropic\.com\/v1\/messages/, r => { calls++; return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ fields: { sqft: 2750 }, loads: [], flags: [] }) }] }) }); });
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await page.fill('#transcript', EXAMPLE);
+  await context.setOffline(true);
+  await page.click('#readBtn');
+  await expect(page.locator('#summaryCard')).toBeVisible();
+  expect(await page.evaluate(() => job.readPending)).toBe(true);
+  expect(calls).toBe(0);
+  await context.setOffline(false);
+  await expect.poll(() => page.evaluate(() => job.v.sqft), { timeout: 15000 }).toBe(2750);
+  expect(await page.evaluate(() => job.readPending)).toBe(false);
+});
+
+test('strip heat rule: with no kW given, 1.5 ton and under no heat, 2–2.5 ton 5 kW, 3–4 ton 9.6 kW, 5 ton 10 kW — a given kW wins', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  const r = await page.evaluate(() => [1, 1.5, 2, 2.5, 3, 3.5, 4, 5].map(t => G.stripDefault(t)).concat([G.stripDefault(3, '3 ton gas heat')]));
+  expect(r).toEqual([0, 0, 5, 5, 9.6, 9.6, 9.6, 10, 0]);
+  const ops = await page.evaluate(() => G.opsLoadCalc({ ahu1: '3 ton', ahu2: '1.5 ton', ahu3: '5 ton / 8 kW', ahu4: '2 ton' }, []).filter(o => /^sh\d$/.test(o.id)).map(o => o.id + '=' + (o.opt || o.val)));
+  expect(ops).toEqual(['sh1=9.6 kw', 'sh2=0', 'sh3=8 kw', 'sh4=5 kw']);
+  // and they land on the Load Calc's own choices
+  await page.goto('/load-calcs/?genpack=preview'); await page.waitForTimeout(800);
+  const picked = await page.evaluate(() => { const L = G => G; const ops = [{ id: 'sh1', opt: '9.6 kw' }, { id: 'sh2', val: '0' }, { id: 'sh4', opt: '5 kw' }, { id: 'sh3', opt: '10 kw' }]; AOGFill.apply(document, ops);
+    return ['sh1', 'sh2', 'sh3', 'sh4'].map(id => document.getElementById(id).selectedOptions[0].text); });
+  expect(picked).toEqual(['9.6 kW strips', '— None / gas heat —', '10 kW strips', '5 kW strips']);
 });

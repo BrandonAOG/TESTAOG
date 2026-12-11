@@ -1401,6 +1401,13 @@
   }
 
   // Load calc: element ids from load-calcs/index.html
+  /* STRIP HEAT WHEN NONE WAS GIVEN (Brandon, 2026-12-11): 1.5 ton and under — no heat; 2–2.5 ton — 5 kW; 3–4 ton — 9.6 kW;
+     5 ton — 10 kW. Only when the walk-through, nameplate or summary gave no kW; "gas heat" / "no heat" means none. */
+  function stripDefault(tons, said) {
+    if (/gas heat|no heat|no strip|none/i.test(said || '')) return 0;
+    var t = +tons; if (!t) return null;
+    return t <= 1.5 ? 0 : t < 3 ? 5 : t <= 4 ? 9.6 : 10;
+  }
   function tonsKw(s) {
     var t = /(\d+(?:\.\d+)?)\s*(?:ton|t\b)/i.exec(s || ''), k = /(\d+(?:\.\d+)?)\s*kw/i.exec(s || '');
     return { tons: t ? +t[1] : null, kw: k ? +k[1] : null };
@@ -1457,6 +1464,10 @@
       if (a.tons != null) o.push({ id: 'cu' + k, opt: a.tons + ' ton', label: 'AHU ' + k + ' ' + a.tons + ' ton' });
       else if (k > 1 && v.ahu1) o.push({ id: 'cu' + k, val: '0' });
       if (a.kw != null) o.push({ id: 'sh' + k, opt: a.kw + ' kw', label: 'AHU ' + k + ' ' + a.kw + ' kW strips' });
+      else if (a.tons != null) {   // no heat given: Brandon's rule by size
+        var dk = stripDefault(a.tons, v['ahu' + k]);
+        o.push(dk ? { id: 'sh' + k, opt: dk + ' kw', label: 'AHU ' + k + ' ' + dk + ' kW strips (rule)' } : { id: 'sh' + k, val: '0', label: 'AHU ' + k + ' no strip heat (rule)' });
+      }
       if (/a\/?c|ahu|hvac|air/.test(managed) && (a.tons != null) && (/both|all/.test(managed) || managed.indexOf(String(k)) >= 0)) o.push({ id: 'mgd_ahu' + k });
     }
     // "pool not backed up" / "managed: pool" — the pool sub-panel comes off the generator load
@@ -1534,6 +1545,7 @@
     SRC: SRC, FIELDS: FIELDS, REQUIRED: REQUIRED,
     useSheet: useSheet, sheetInfo: sheetInfo, estimateToFields: estimateToFields,
     wordsToDigits: wordsToDigits, parseScript: parseScript, defaultMethod: defaultMethod,
+    stripDefault: stripDefault, tonsKw: tonsKw,
     specFor: specFor, wireFor: wireFor, switchFor: switchFor, passThrough: passThrough, fullLoadBtu: fullLoadBtu,
     codeChecks: codeChecks, areasFor: areasFor, gasLegs: gasLegs, applianceBtu: applianceBtu, isoPick: isoPick, isoList: isoList,
     isoFill: isoFill, riserFill: riserFill, layoutParts: layoutParts, riserRank: riserRank, riserFile: riserFile, riserNotes: riserNotes, templateFor: templateFor, padFor: padFor,
