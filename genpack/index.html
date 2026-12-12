@@ -188,7 +188,9 @@ details.settings summary::before{content:'⚙ ';color:var(--accent)}
 #steps button.on{color:var(--accent);border-color:var(--accent)}#steps button.on .d{background:var(--accent);color:#0a0e27;border-color:var(--accent)}
 .recgrid{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
 .recleft{display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;padding:6px 0}
-.estline{font-size:13px;color:var(--text2);display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center}
+.estline{font-size:13px;color:var(--text2);display:flex;flex-direction:column;gap:8px;align-items:center;width:100%}
+.estbtns{display:flex;gap:8px;justify-content:center;width:100%}
+.estbtns .btn{flex:1 1 0;max-width:200px;margin:0}
 .estline #estName{color:var(--text);font-weight:600}
 #liveBtn.recbig{width:170px;height:170px;border-radius:50%;border:6px solid rgba(248,113,113,.35);background:radial-gradient(circle at 50% 42%,#F87171,#DC2626);box-shadow:0 0 0 12px rgba(220,38,38,.12);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-family:'Orbitron',sans-serif;font-weight:700;font-size:13px;letter-spacing:.5px;cursor:pointer;padding:14px;margin:8px 0;text-transform:none}
 #liveBtn.recbig .rd{width:34px;height:34px;border-radius:50%;background:#fff}
@@ -205,6 +207,11 @@ details.settings summary::before{content:'⚙ ';color:var(--accent)}
 #shotList .tile.no{border:1.5px dashed #F87171;background:transparent}
 #shotList .tile.opt{border-style:dashed;color:var(--text2)}
 #shotList .wide{flex-basis:100%;font-size:12px}
+/* camera / microphone blocked: how to turn it back on */
+.camhelp{width:100%;text-align:left;background:rgba(220,38,38,.07);border:1.5px solid #F87171;border-radius:12px;padding:12px 14px;font-size:14px;line-height:1.45}
+.camhelp b.t{display:block;color:#F87171;font-size:15px;margin-bottom:6px}
+.camhelp ol{margin:6px 0 8px 20px}.camhelp li{margin:3px 0}
+.camhelp .btnrow{margin-top:8px}.camhelp .btn{flex:1 1 140px}
 details.more{margin-top:14px;border-top:1px solid var(--border);padding-top:10px}
 details.more>summary{cursor:pointer;font-family:'Orbitron',sans-serif;font-size:11px;font-weight:700;color:var(--text2);letter-spacing:1px;text-transform:uppercase;min-height:32px;display:flex;align-items:center}
 .lv-heard{position:absolute;left:12px;right:12px;top:calc(40px + env(safe-area-inset-top,0px));display:flex;flex-wrap:wrap;gap:5px}
@@ -305,12 +312,13 @@ details.stop .body{padding:2px 12px 10px}
     <div class="card-title">1 · Record the walk-through</div>
     <div class="recgrid">
       <div class="recleft">
-        <div class="estline">Estimate: <span id="estName">Not pulled in yet</span>
-          <button class="btn small secondary" type="button" id="estBtn" onclick="useEstimateDraft()" style="text-transform:none;letter-spacing:0">Use this device's Estimate</button>
+        <div class="estline"><div class="estwho">Estimate: <span id="estName">Not pulled in yet</span></div>
+          <div class="estbtns"><button class="btn small secondary" type="button" id="estBtn" onclick="useEstimateDraft()" style="text-transform:none;letter-spacing:0">Use this device's Estimate</button>
           <label class="btn small secondary" for="estInput" style="margin:0;text-transform:none;letter-spacing:0">Estimate PDF</label>
-          <input type="file" id="estInput" accept="application/pdf" hidden>
+          <input type="file" id="estInput" accept="application/pdf" hidden></div>
         </div>
         <button class="recbig" id="liveBtn" type="button" onclick="startLive()"><span class="rd"></span>Record<small>camera + narration</small></button>
+        <div id="camHelp" class="camhelp" role="alert" hidden></div>
         <div style="font-size:14px;font-weight:600">Say the red words from the script. It reads the job when you stop.</div>
         
         <div id="speechBox"></div>
@@ -1124,7 +1132,7 @@ function startRec(SR){
     if(window._onCaption) window._onCaption(part); };
   // Phones stop listening after a pause; keep going until the estimator taps stop.
   rec.onend=function(){ if(recWant){ try{ rec.start(); return; }catch(e){} } recOn=false; recWant=false; $('micBtn').classList.remove('rec'); };
-  rec.onerror=function(ev){ if(ev && (ev.error==='not-allowed'||ev.error==='service-not-allowed')){ recWant=false; setStatus('err','Microphone permission was denied.'); } };
+  rec.onerror=function(ev){ if(ev && (ev.error==='not-allowed'||ev.error==='service-not-allowed')){ recWant=false; camHelp({name:'NotAllowedError'}); } };
   try{ rec.start(); recOn=true; $('micBtn').classList.add('rec'); }catch(e){ recWant=false; }
 }
 
@@ -1159,12 +1167,42 @@ function liveFrame(label){
   return true;
 }
 function liveSnap(label){ liveFrame(label||'Picture'); }
+// The camera or microphone was blocked (often a wrong tap on the browser's "Allow?" question). A web page can't
+// reset that itself, so this says exactly where to turn it back on for this phone or computer, with a Try again.
+function camSteps(){
+  var ua=navigator.userAgent||'', ios=/iPhone|iPad|iPod/i.test(ua)||(/Macintosh/.test(ua)&&navigator.maxTouchPoints>1), android=/Android/i.test(ua);
+  var app=(window.matchMedia&&matchMedia('(display-mode: standalone)').matches)||navigator.standalone;
+  if(ios && /CriOS/i.test(ua)) return ['Open the iPhone <b>Settings</b> app → scroll to <b>Chrome</b>.','Turn on <b>Camera</b> and <b>Microphone</b>.','Come back here and tap <b>Try again</b>.'];
+  if(ios && app) return ['Open the iPhone <b>Settings</b> app → <b>Apps</b> → <b>Safari</b> → <b>Camera</b> → <b>Ask</b> (or Allow). Do the same for <b>Microphone</b>.','Close the AOG app fully (swipe it away) and open it again.','Tap Record and choose <b>Allow</b>.'];
+  if(ios) return ['Tap <b>aA</b> (or the page icon) at the left of the address bar → <b>Website Settings</b>.','Set <b>Camera</b> and <b>Microphone</b> to <b>Allow</b> (or Ask).','Tap <b>Try again</b>.','Still blocked? iPhone <b>Settings</b> → <b>Apps</b> → <b>Safari</b> → <b>Camera</b> / <b>Microphone</b> → <b>Ask</b>.'];
+  if(android && app) return ['Press and hold the <b>AOG</b> app icon → <b>App info</b> (ⓘ) → <b>Permissions</b>.','Set <b>Camera</b> and <b>Microphone</b> to <b>Allow</b>.','Come back and tap <b>Try again</b>.','Still blocked? Open the hub in Chrome, tap the icon left of the address → <b>Permissions</b> → <b>Reset permissions</b>.'];
+  if(android) return ['Tap the icon at the left of the address bar (🔒 or ⚙).','Tap <b>Permissions</b> → turn on <b>Camera</b> and <b>Microphone</b> (or tap <b>Reset permissions</b>).','Tap <b>Try again</b> and choose <b>Allow</b>.'];
+  return ['Click the camera or 🔒 icon in the address bar.','Set <b>Camera</b> and <b>Microphone</b> to <b>Allow</b>.','Click <b>Try again</b>. (On a Mac, also check System Settings → Privacy &amp; Security → Camera.)'];
+}
+function camHelp(e){
+  var el=$('camHelp'); if(!el) return;
+  if(!e){ el.hidden=true; el.innerHTML=''; return; }
+  var n=e && e.name || '', busy=/NotReadable|TrackStart|Abort/.test(n), none=/NotFound|Overconstrained/.test(n);
+  el.innerHTML = busy ? '<b class="t">The camera is busy</b>Another app (or another tab) is using the camera. Close it and tap Try again.'
+    : none ? '<b class="t">No camera found</b>This device has no camera the page can use. Use a phone, or add photos and type the walk-through.'
+    : '<b class="t">Camera or microphone is blocked</b>Walkthrough AI needs both to record. To turn them back on:<ol>'+camSteps().map(function(t){ return '<li>'+t+'</li>'; }).join('')+'</ol>';
+  el.innerHTML += '<div class="btnrow"><button class="btn" type="button" onclick="startLive()">↻ Try again</button><label class="btn secondary" for="cameraInput" style="margin:0;text-transform:none;letter-spacing:0">📷 Use the phone camera</label></div>'+
+    '<div class="hint" style="margin-top:6px">The phone camera button works without this permission: take each picture, then type or paste the walk-through under <b>More ways in</b>.</div>';
+  el.hidden=false; setStatus(null);
+  try{ el.scrollIntoView({behavior:'smooth', block:'center'}); }catch(x){}
+}
+// Already blocked from an earlier visit? Say so before the first tap, and clear it once it's allowed again.
+(function(){ try{ if(!navigator.permissions||!navigator.permissions.query) return;
+  ['camera','microphone'].forEach(function(nm){ navigator.permissions.query({name:nm}).then(function(st){
+    function show(){ if(st.state==='denied') camHelp({name:'NotAllowedError'}); else if(st.state==='granted' && $('camHelp') && !$('camHelp').hidden && /blocked/.test($('camHelp').textContent)) camHelp(null); }
+    show(); st.onchange=show; }).catch(function(){}); }); }catch(e){} })();
 async function startLive(){
   var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){ setStatus('err','This browser can’t open the camera here.'); return; }
   live.sound = !!($('liveSound') && $('liveSound').checked && window.AOGSpeech);
   try{ live.stream=await navigator.mediaDevices.getUserMedia({ video:{ facingMode:{ideal:'environment'}, width:{ideal:1920}, height:{ideal:1080} }, audio:live.sound }); }
-  catch(e){ setStatus('err','Camera permission was denied or the camera is busy.'); return; }
+  catch(e){ camHelp(e); return; }
+  camHelp(null);
   var o=liveOverlay(); o.style.display='flex'; var v=$('liveVid'); v.srcObject=live.stream; try{ await v.play(); }catch(e){}
   if(!(job.gps && job.gps.verified) && !gpsPending) gpsLocate(true);   // asks "which house?" — answered when recording stops
   live.chunks=[]; live.blob=null; live.last={};

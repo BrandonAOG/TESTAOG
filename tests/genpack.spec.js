@@ -446,6 +446,24 @@ test('the meter → switch wire uses the sheet\'s length unless a Switch run is 
   expect(feed({ ...base, swRunFt: 20 })).toEqual(['THHN, line-side extension: 3 x 20 ft (× 2 ATS)', 'THHN, load side to panel main: 3 x 20 ft (× 2 ATS)', 'EGC, switch to panel: 40 ft']);
 });
 
+test('camera blocked: Record says how to turn it back on for this device, and Try again starts recording once it is allowed', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await page.addInitScript(() => { window.__allow = false;
+    navigator.mediaDevices.getUserMedia = async () => { if (!window.__allow) throw new DOMException('Permission denied', 'NotAllowedError');
+      const cv = document.createElement('canvas'); cv.width = 64; cv.height = 48; return cv.captureStream(5); }; });
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await page.click('#liveBtn');
+  await expect(page.locator('#camHelp')).toBeVisible();
+  await expect(page.locator('#camHelp')).toContainText('Camera or microphone is blocked');
+  await expect(page.locator('#camHelp')).toContainText('Allow');
+  await expect(page.locator('#camHelp label[for="cameraInput"]')).toBeVisible();       // the phone camera still works
+  await page.evaluate(() => { window.__allow = true; });
+  await page.click('#camHelp button:has-text("Try again")');
+  await expect(page.locator('#liveOv')).toBeVisible();
+  await expect(page.locator('#camHelp')).toBeHidden();
+  await page.click('.lv-btn.stop');
+});
+
 test('layout: step bar, heard-so-far, stop cards, pinned confirm, package tabs and Send to office', async ({ page }) => {
   test.skip(test.info().project.name !== 'desktop', 'one run is enough');
   expect(await open(page, '/genpack/')).toEqual([]);
