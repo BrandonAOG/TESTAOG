@@ -464,6 +464,22 @@ test('camera blocked: Record says how to turn it back on for this device, and Tr
   await page.click('.lv-btn.stop');
 });
 
+test('iPhone: the hub sounds\' "ambient" audio mode no longer stops Record (switches to play-and-record, then back)', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'audioSession', { value: { type: 'ambient' }, configurable: true });
+    navigator.mediaDevices.getUserMedia = async () => { if (navigator.audioSession.type !== 'play-and-record') throw new DOMException('AudioSession category is not compatible with audio capture.', 'InvalidStateError');
+      const cv = document.createElement('canvas'); cv.width = 64; cv.height = 48; const g = cv.getContext('2d'); setInterval(() => g.fillRect(0, 0, 9, 9), 100); return cv.captureStream(5); };
+  });
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await page.click('#liveBtn');
+  await expect(page.locator('#liveOv')).toBeVisible();
+  await expect(page.locator('#camHelp')).toBeHidden();
+  expect(await page.evaluate(() => navigator.audioSession.type)).toBe('play-and-record');
+  await page.click('.lv-btn.stop');
+  await expect.poll(() => page.evaluate(() => navigator.audioSession.type)).toBe('auto');
+});
+
 test('layout: step bar, heard-so-far, stop cards, pinned confirm, package tabs and Send to office', async ({ page }) => {
   test.skip(test.info().project.name !== 'desktop', 'one run is enough');
   expect(await open(page, '/genpack/')).toEqual([]);

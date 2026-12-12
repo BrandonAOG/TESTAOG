@@ -320,6 +320,9 @@ details.stop .body{padding:2px 12px 10px}
         <button class="recbig" id="liveBtn" type="button" onclick="startLive()"><span class="rd"></span>Record<small>camera + narration</small></button>
         <div id="camHelp" class="camhelp" role="alert" hidden></div>
         <div style="font-size:14px;font-weight:600">Say the red words from the script. It reads the job when you stop.</div>
+        <label class="chk" style="display:flex;gap:8px;align-items:flex-start;margin-top:2px;justify-content:center;text-align:left;text-transform:none;letter-spacing:0;font-weight:500;font-size:13px">
+      <input type="checkbox" id="liveSound" onchange="try{localStorage.setItem('aog_live_sound',this.checked?'1':'0')}catch(e){}" style="width:auto;margin-top:2px">
+      <span>🔊 Whisper: keep the sound and write out what I said on this phone when I stop (no live words)</span></label>
         
         <div id="speechBox"></div>
       </div>
@@ -358,9 +361,7 @@ details.stop .body{padding:2px 12px 10px}
       <textarea id="transcript" placeholder="Tap 🎙 and talk through Eric's script as you walk: “Address … Customer … Jurisdiction … Generator Generac 26 kW, air-cooled. Fuel: propane …”  Or paste a transcript here."></textarea>
     </div>
     <div class="hint">Say the <b>bold words</b> from the script the same way every time. Narration only? Tap 🎙. A phone can't pull speech out of a video saved earlier, so use 🎥 above, or paste a transcript.</div>
-      <label class="chk" style="display:flex;gap:8px;align-items:flex-start;margin-top:8px;text-transform:none;letter-spacing:0;font-weight:500;font-size:13px">
-      <input type="checkbox" id="liveSound" onchange="try{localStorage.setItem('aog_live_sound',this.checked?'1':'0')}catch(e){}" style="width:auto;margin-top:2px">
-      <span>🔊 Keep the sound in the video and write out what I said when I stop (no live words; free, on this phone)</span></label>
+      
       <div class="hint">Off: films and listens at the same time — your words become the transcript live, a picture is grabbed each time you name a stop (meter, panel, switch space, generator spot…), and the video is silent. On: the video keeps its sound; when you stop, the phone writes out what you said and takes each stop’s picture from the moment you said it. A video with sound added below is written out the same way.</div>
     </details>
     <div class="btnrow">
@@ -1121,6 +1122,7 @@ function toggleMic(){
 }
 var recSession=0;
 function startRec(SR){
+  captureSession(true);
   // interimResults: words show up while you're still talking. A phone only calls a sentence "final" after a
   // pause (often 5–10 s), so waiting for finals is what made the caption — and the pictures — lag behind.
   rec=new SR(); rec.lang='en-US'; rec.continuous=true; rec.interimResults=true; recSession++;
@@ -1131,7 +1133,7 @@ function startRec(SR){
     if(t){ var ta=$('transcript'); ta.value=(ta.value.replace(/\s+$/,'')+' '+t).trim(); saveJob(); if(window._onHeard) window._onHeard(t); }
     if(window._onCaption) window._onCaption(part); };
   // Phones stop listening after a pause; keep going until the estimator taps stop.
-  rec.onend=function(){ if(recWant){ try{ rec.start(); return; }catch(e){} } recOn=false; recWant=false; $('micBtn').classList.remove('rec'); };
+  rec.onend=function(){ if(recWant){ try{ rec.start(); return; }catch(e){} } recOn=false; recWant=false; $('micBtn').classList.remove('rec'); if(!live.stream) captureSession(false); };
   rec.onerror=function(ev){ if(ev && (ev.error==='not-allowed'||ev.error==='service-not-allowed')){ recWant=false; camHelp({name:'NotAllowedError'}); } };
   try{ rec.start(); recOn=true; $('micBtn').classList.add('rec'); }catch(e){ recWant=false; }
 }
@@ -1169,6 +1171,13 @@ function liveFrame(label){
 function liveSnap(label){ liveFrame(label||'Picture'); }
 // The camera or microphone was blocked (often a wrong tap on the browser's "Allow?" question). A web page can't
 // reset that itself, so this says exactly where to turn it back on for this phone or computer, with a Try again.
+// iPhone: the hub's sounds put the phone's audio in "ambient" mode (so your music keeps playing). In that mode iOS
+// refuses to record ("AudioSession category is not compatible with audio capture"), so recording switches it to
+// play-and-record first and hands it back after.
+function captureSession(on){
+  window.__aogCapture=!!on;
+  try{ if(navigator.audioSession){ var want= on ? 'play-and-record' : 'auto'; if(navigator.audioSession.type!==want) navigator.audioSession.type=want; } }catch(e){}
+}
 function camSteps(){
   var ua=navigator.userAgent||'', ios=/iPhone|iPad|iPod/i.test(ua)||(/Macintosh/.test(ua)&&navigator.maxTouchPoints>1), android=/Android/i.test(ua);
   var app=(window.matchMedia&&matchMedia('(display-mode: standalone)').matches)||navigator.standalone;
@@ -1182,8 +1191,9 @@ function camSteps(){
 function camHelp(e){
   var el=$('camHelp'); if(!el) return;
   if(!e){ el.hidden=true; el.innerHTML=''; return; }
-  var n=e && e.name || '', busy=/NotReadable|TrackStart|Abort/.test(n), none=/NotFound|Overconstrained/.test(n);
-  el.innerHTML = busy ? '<b class="t">The camera is busy</b>Another app (or another tab) is using the camera. Close it and tap Try again.'
+  var n=e && e.name || '', busy=/NotReadable|TrackStart|Abort/.test(n), none=/NotFound|Overconstrained/.test(n), sess=/InvalidState/.test(n) && /AudioSession|audio capture/i.test(e.message||'');
+  el.innerHTML = sess ? '<b class="t">The phone’s sound is set to play only</b>Another app or a sound playing on this page is holding the speaker. Pause any music or video, then tap Try again. Still stuck? Close the AOG app fully and reopen it.'
+    : busy ? '<b class="t">The camera is busy</b>Another app (or another tab) is using the camera. Close it and tap Try again.'
     : none ? '<b class="t">No camera found</b>This device has no camera the page can use. Use a phone, or add photos and type the walk-through.'
     : '<b class="t">Camera or microphone is blocked</b>Walkthrough AI needs both to record. To turn them back on:<ol>'+camSteps().map(function(t){ return '<li>'+t+'</li>'; }).join('')+'</ol>';
   el.innerHTML += '<div class="btnrow"><button class="btn" type="button" onclick="startLive()">↻ Try again</button><label class="btn secondary" for="cameraInput" style="margin:0;text-transform:none;letter-spacing:0">📷 Use the phone camera</label></div>'+
@@ -1201,9 +1211,14 @@ async function startLive(){
   var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){ setStatus('err','This browser can’t open the camera here.'); return; }
   live.sound = !!($('liveSound') && $('liveSound').checked && window.AOGSpeech);
-  try{ live.stream=await navigator.mediaDevices.getUserMedia({ video:{ facingMode:{ideal:'environment'}, width:{ideal:1920}, height:{ideal:1080} }, audio:live.sound }); }
-  catch(e){ camHelp(e); return; }
-  camHelp(null);
+  captureSession(true);
+  var gum=function(){ return navigator.mediaDevices.getUserMedia({ video:{ facingMode:{ideal:'environment'}, width:{ideal:1920}, height:{ideal:1080} }, audio:live.sound }); };
+  try{ live.stream=await gum(); }
+  catch(e){
+    if(e && e.name==='InvalidStateError'){ try{ captureSession(true); await new Promise(function(r){ setTimeout(r,250); }); live.stream=await gum(); }catch(e2){ captureSession(false); camHelp(e2); return; } }
+    else { captureSession(false); camHelp(e); return; }
+  }
+  camHelp(null); live.active=true;
   var o=liveOverlay(); o.style.display='flex'; var v=$('liveVid'); v.srcObject=live.stream; try{ await v.play(); }catch(e){}
   if(!(job.gps && job.gps.verified) && !gpsPending) gpsLocate(true);   // asks "which house?" — answered when recording stops
   live.chunks=[]; live.blob=null; live.last={};
@@ -1232,10 +1247,12 @@ async function startLive(){
   window._onCaption=function(part){ $('liveSaid').innerHTML=esc(live.heard)+(part?' <span style="opacity:.6">'+esc(part)+'</span>':''); };
   window._onHeard=function(t){ live.heard=t.trim(); $('liveSaid').textContent=live.heard; };
   if(live.sound) $('liveSaid').textContent='Recording with sound — say the stops as you go; your words are written out when you stop. 📸 Snap still works.';
-  else if(SR){ if(!recWant){ recWant=true; startRec(SR); } }
+  else if(SR){ if(!recWant && live.active){ recWant=true; startRec(SR); } }   // not if Stop was already tapped
   else $('liveSaid').textContent='Live narration isn’t supported in this browser — pictures only. Type or paste the transcript after.';
 }
 function stopLive(){
+  live.active=false;
+  setTimeout(function(){ if(!recWant) captureSession(false); }, 600);
   window._onHeard=null; window._onPartial=null; window._onCaption=null;
   if(recWant){ recWant=false; try{ rec.stop(); }catch(e){} }
   clearInterval(live.timer);

@@ -67,6 +67,7 @@
   // Set the iOS audio session category (no-op elsewhere / if unsupported)
   function setSession(type) {
     try {
+      if (window.__aogCapture) return;   // Walkthrough AI is recording: leave the phone in play-and-record
       if (navigator.audioSession && navigator.audioSession.type !== type) {
         navigator.audioSession.type = type;
         
