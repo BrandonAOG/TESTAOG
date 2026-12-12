@@ -131,6 +131,7 @@ var PRECACHE_URLS = [
   './genpack/riser-pack.js',
   './genpack/iso-pack.js',
   './genpack/speech.js',
+  './genpack/keysetup.js',
   './isos/slots.json',
   './risers/slots.json',
   './risers/estop.json',

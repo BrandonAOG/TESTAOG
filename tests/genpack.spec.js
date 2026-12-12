@@ -480,6 +480,44 @@ test('iPhone: the hub sounds\' "ambient" audio mode no longer stops Record (swit
   await expect.poll(() => page.evaluate(() => navigator.audioSession.type)).toBe('auto');
 });
 
+test('setup sheet: the key goes on a printed QR locked with a passphrase; scanning it on the phone saves the key', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  // the computer: make the sheet
+  await page.evaluate(() => { document.getElementById('setBlock').open = true; });
+  await page.click('#ksMakeBtn');
+  await page.fill('#ksName', 'Mike R.');
+  await page.fill('#ksKey', 'sk-ant-test-0123456789abcdef');
+  await page.fill('#ksPass', 'Copper River maple 47');
+  await page.click('#ksMake');
+  await expect(page.locator('#ksSheet')).toContainText('AI setup sheet — Mike R.');
+  await expect(page.locator('#ksSheet .qr svg')).toBeVisible();
+  await expect(page.locator('#ksSheet')).not.toContainText('copper-river-maple-47');    // the passphrase is never printed
+  await expect(page.locator('#ksOv')).toContainText('copper-river-maple-47');           // it's shown to Brandon on screen only
+  const code = await page.evaluate(() => window._ksLastCode);
+  expect(code).toMatch(/^AOGKEY1\./); expect(code).not.toContain('sk-ant');
+  await page.click('#ksDone');
+  // the phone: the camera sees the printed code
+  await page.evaluate(async c => {
+    const qr = qrcode(0, 'M'); qr.addData(c); qr.make();
+    const img = new Image(); img.src = qr.createDataURL(6, 24); await img.decode();
+    const cv = document.createElement('canvas'); cv.width = 640; cv.height = 640; const g = cv.getContext('2d');
+    setInterval(() => { g.fillStyle = '#fff'; g.fillRect(0, 0, 640, 640); g.drawImage(img, 40, 40, 560, 560); }, 60);
+    navigator.mediaDevices.getUserMedia = async () => cv.captureStream(10);
+    localStorage.removeItem('aog_anthropic_key');
+  }, code);
+  await page.click('#ksScanBtn');
+  await expect(page.locator('#ksScanPass')).toBeVisible({ timeout: 15000 });
+  await page.fill('#ksScanPass', 'copper river maple 46');
+  await page.click('#ksUnlock');
+  await expect(page.locator('#ksMsg')).toContainText('Wrong passphrase');
+  await page.fill('#ksScanPass', '  Copper River Maple 47 ');
+  await page.click('#ksUnlock');
+  await expect(page.locator('#ksOv')).toContainText('KEY SAVED');
+  expect(await page.evaluate(() => localStorage.getItem('aog_anthropic_key'))).toBe('sk-ant-test-0123456789abcdef');
+  await expect(page.locator('#keyState')).toContainText('saved');
+});
+
 test('layout: step bar, heard-so-far, stop cards, pinned confirm, package tabs and Send to office', async ({ page }) => {
   test.skip(test.info().project.name !== 'desktop', 'one run is enough');
   expect(await open(page, '/genpack/')).toEqual([]);
