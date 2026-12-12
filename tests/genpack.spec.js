@@ -1242,6 +1242,27 @@ test('draft site plan opens in the Site Annotator on the survey with the markups
   expect(left).toBe(false);
 });
 
+test('speech on iPhone: when the background worker can\'t import Whisper ("Importing a module script failed"), it runs on the page instead', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  // a stand-in for transformers.js that, like iPhone Safari, won't import inside the worker
+  await page.route('**/fake-transformers-ios.js', r => r.fulfill({ contentType: 'text/javascript', body:
+    'if(typeof window==="undefined") throw new TypeError("Importing a module script failed.");' +
+    'export const env={};export async function pipeline(){return async function(a){return {text:"heard on the page"};};}' }));
+  expect(await open(page, '/genpack/')).toEqual([]);
+  const r = await page.evaluate(async () => {
+    AOGSpeech.LIB = AOGSpeech.LIB2 = location.origin + '/fake-transformers-ios.js';
+    const sr = 16000, n = sr * 6, ac = new OfflineAudioContext(1, n, sr), o = ac.createOscillator(), g = ac.createGain();
+    o.connect(g); g.connect(ac.destination); g.gain.setValueAtTime(0.3, 0); o.start();
+    const d = (await ac.startRendering()).getChannelData(0);
+    const wav = new DataView(new ArrayBuffer(44 + n * 2)), w = (o2, s) => { for (let i = 0; i < s.length; i++) wav.setUint8(o2 + i, s.charCodeAt(i)); };
+    w(0, 'RIFF'); wav.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); wav.setUint32(16, 16, true); wav.setUint16(20, 1, true); wav.setUint16(22, 1, true);
+    wav.setUint32(24, sr, true); wav.setUint32(28, sr * 2, true); wav.setUint16(32, 2, true); wav.setUint16(34, 16, true); w(36, 'data'); wav.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) wav.setInt16(44 + i * 2, Math.max(-1, Math.min(1, d[i])) * 32767, true);
+    try { return (await AOGSpeech.transcribe(new Blob([wav.buffer], { type: 'audio/wav' }), { pref: 'tiny' })).text; } catch (e) { return 'ERR ' + e.message; }
+  });
+  expect(r).toBe('heard on the page');
+});
+
 test('speech runs in a background worker: the page keeps responding while Whisper works, and Stop ends it at once', async ({ page }) => {
   test.skip(test.info().project.name !== 'desktop', 'one run is enough');
   // a stand-in for transformers.js (the real one downloads from Hugging Face): each piece takes 1.5 s of solid work

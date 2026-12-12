@@ -42,8 +42,14 @@
   };
   var T = null, pipes = {};
 
+  // A second copy of the same library, used when the first address won't load on this phone
+  var LIB2 = 'https://unpkg.com/@huggingface/transformers@3.8.1/dist/transformers.min.js';
   async function lib() {
-    if (!T) { T = await import(LIB); T.env.allowLocalModels = false; T.env.useBrowserCache = true; }
+    if (!T) {
+      var first = (global.AOGSpeech && global.AOGSpeech.LIB) || LIB, second = (global.AOGSpeech && global.AOGSpeech.LIB2) || LIB2, mod;
+      try { mod = await import(first); } catch (e) { mod = await import(second); }
+      T = mod; T.env.allowLocalModels = false; T.env.useBrowserCache = true;
+    }
     return T;
   }
   function pick(pref) { return pref === 'base' || pref === 'tiny' ? pref : (navigator.deviceMemory && navigator.deviceMemory < 4 ? 'tiny' : 'base'); }
@@ -103,7 +109,7 @@
   var WORKER_SRC = [
     "var T=null,pipes={};",
     "self.onmessage=async function(e){var m=e.data;try{",
-    " if(!T){T=await import(m.lib);T.env.allowLocalModels=false;T.env.useBrowserCache=true;}",
+    " if(!T){try{T=await import(m.lib);}catch(e1){T=await import(m.lib2);}T.env.allowLocalModels=false;T.env.useBrowserCache=true;}",
     " if(!pipes[m.which])pipes[m.which]=await T.pipeline('automatic-speech-recognition',m.model,{revision:m.rev,device:'wasm',dtype:'q8',",
     "  progress_callback:function(p){if(p&&p.file&&p.total)self.postMessage({rid:m.rid,type:'progress',file:p.file,loaded:p.loaded||0,total:p.total});}});",
     " if(m.cmd==='load'){self.postMessage({rid:m.rid,type:'done'});return;}",
@@ -124,7 +130,7 @@
   function stopWorker() { if (W) { try { W.terminate(); } catch (e) {} W = null; } Object.keys(waiting).forEach(function (k) { waiting[k].reject(new Error('stopped')); delete waiting[k]; }); }
   function ask(msg, progress, transfer) {
     return new Promise(function (resolve, reject) { var w = worker(); if (!w) { reject(new Error('no worker')); return; }
-      msg.rid = ++rid; msg.lib = (global.AOGSpeech && global.AOGSpeech.LIB) || LIB; waiting[msg.rid] = { resolve: resolve, reject: reject, progress: progress }; w.postMessage(msg, transfer || []); });
+      msg.rid = ++rid; msg.lib = (global.AOGSpeech && global.AOGSpeech.LIB) || LIB; msg.lib2 = (global.AOGSpeech && global.AOGSpeech.LIB2) || LIB2; waiting[msg.rid] = { resolve: resolve, reject: reject, progress: progress }; w.postMessage(msg, transfer || []); });
   }
   // the same interface as the on-page pipeline: load once, then asr(piece) → {text}
   async function loadInWorker(which, onProgress) {
@@ -140,7 +146,12 @@
     var asr = null;
     if (!noWorker && typeof Worker !== 'undefined') {
       try { asr = await loadInWorker(which, opts.onProgress); }
-      catch (e) { if (opts.signal && opts.signal.aborted) throw e; if (!noWorker && W) throw e; noWorker = true; stopWorker(); }   // no module workers here → on the page
+      catch (e) {
+        if (opts.signal && opts.signal.aborted) throw e;
+        var cantImport = /import|module script|dynamically imported|Failed to fetch|worker/i.test(String(e && e.message || e));
+        if (!noWorker && W && !cantImport) throw e;      // a real failure (out of memory) → let Base fall back to Tiny
+        noWorker = true; stopWorker();                    // no module workers, or the worker can't load the library (iPhone Safari) → on the page
+      }
     }
     if (!asr) asr = await load(which, opts.onProgress);
     var segs = [], B = blocks(a), total = a.length / SR;
@@ -175,5 +186,5 @@
     }
   }
 
-  global.AOGSpeech = { transcribe: transcribe, pick: pick, MODELS: MODELS, LIB: LIB, _blocks: blocks };
+  global.AOGSpeech = { transcribe: transcribe, pick: pick, MODELS: MODELS, LIB: LIB, LIB2: LIB2, _blocks: blocks };
 })(window);
