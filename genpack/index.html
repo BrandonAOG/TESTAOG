@@ -1175,8 +1175,8 @@ function camSteps(){
   if(ios && /CriOS/i.test(ua)) return ['Open the iPhone <b>Settings</b> app → scroll to <b>Chrome</b>.','Turn on <b>Camera</b> and <b>Microphone</b>.','Come back here and tap <b>Try again</b>.'];
   if(ios && app) return ['Open the iPhone <b>Settings</b> app → <b>Apps</b> → <b>Safari</b> → <b>Camera</b> → <b>Ask</b> (or Allow). Do the same for <b>Microphone</b>.','Close the AOG app fully (swipe it away) and open it again.','Tap Record and choose <b>Allow</b>.'];
   if(ios) return ['Tap <b>aA</b> (or the page icon) at the left of the address bar → <b>Website Settings</b>.','Set <b>Camera</b> and <b>Microphone</b> to <b>Allow</b> (or Ask).','Tap <b>Try again</b>.','Still blocked? iPhone <b>Settings</b> → <b>Apps</b> → <b>Safari</b> → <b>Camera</b> / <b>Microphone</b> → <b>Ask</b>.'];
-  if(android && app) return ['Press and hold the <b>AOG</b> app icon → <b>App info</b> (ⓘ) → <b>Permissions</b>.','Set <b>Camera</b> and <b>Microphone</b> to <b>Allow</b>.','Come back and tap <b>Try again</b>.','Still blocked? Open the hub in Chrome, tap the icon left of the address → <b>Permissions</b> → <b>Reset permissions</b>.'];
-  if(android) return ['Tap the icon at the left of the address bar (🔒 or ⚙).','Tap <b>Permissions</b> → turn on <b>Camera</b> and <b>Microphone</b> (or tap <b>Reset permissions</b>).','Tap <b>Try again</b> and choose <b>Allow</b>.'];
+  if(android && app) return ['Press and hold the <b>AOG</b> app icon → <b>App info</b> (ⓘ) → <b>Permissions</b> → set <b>Camera</b> and <b>Microphone</b> to <b>Allow</b>.','Phone <b>Settings</b> → <b>Apps</b> → <b>Chrome</b> → <b>Permissions</b> → <b>Camera</b> and <b>Microphone</b> → <b>Allow</b> (the home-screen app uses Chrome’s camera).','Open the hub in Chrome, tap the icon left of the address → <b>Permissions</b> → <b>Reset permissions</b>.','Close the AOG app fully, reopen it, tap Record and choose <b>Allow</b>.'];
+  if(android) return ['Tap the icon at the left of the address bar (🔒 or ⚙).','Tap <b>Permissions</b> → turn on <b>Camera</b> and <b>Microphone</b> (or tap <b>Reset permissions</b>).','Still blocked? Phone <b>Settings</b> → <b>Apps</b> → <b>Chrome</b> → <b>Permissions</b> → <b>Camera</b> and <b>Microphone</b> → <b>Allow</b>.','Tap <b>Try again</b> and choose <b>Allow</b>.'];
   return ['Click the camera or 🔒 icon in the address bar.','Set <b>Camera</b> and <b>Microphone</b> to <b>Allow</b>.','Click <b>Try again</b>. (On a Mac, also check System Settings → Privacy &amp; Security → Camera.)'];
 }
 function camHelp(e){
@@ -1187,7 +1187,8 @@ function camHelp(e){
     : none ? '<b class="t">No camera found</b>This device has no camera the page can use. Use a phone, or add photos and type the walk-through.'
     : '<b class="t">Camera or microphone is blocked</b>Walkthrough AI needs both to record. To turn them back on:<ol>'+camSteps().map(function(t){ return '<li>'+t+'</li>'; }).join('')+'</ol>';
   el.innerHTML += '<div class="btnrow"><button class="btn" type="button" onclick="startLive()">↻ Try again</button><label class="btn secondary" for="cameraInput" style="margin:0;text-transform:none;letter-spacing:0">📷 Use the phone camera</label></div>'+
-    '<div class="hint" style="margin-top:6px">The phone camera button works without this permission: take each picture, then type or paste the walk-through under <b>More ways in</b>.</div>';
+    '<div class="hint" style="margin-top:6px">The phone camera button works without this permission: take each picture, then type or paste the walk-through under <b>More ways in</b>.</div>'+
+    (e && (e.name||e.message) ? '<div class="hint" style="margin-top:4px;font-family:\'Share Tech Mono\',monospace;font-size:11px">Phone said: '+esc(String(e.name||'')+(e.message?' · '+e.message:''))+'</div>' : '');
   el.hidden=false; setStatus(null);
   try{ el.scrollIntoView({behavior:'smooth', block:'center'}); }catch(x){}
 }
