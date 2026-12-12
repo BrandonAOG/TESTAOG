@@ -382,10 +382,15 @@ test.describe('rules (no browser)', () => {
 });
 
 /* ---------------------------------------------------------- in the browser */
+// The typed transcript sits under "More ways in" on the record screen
+async function typeIn(page, text) {
+  await page.evaluate(() => { const d = document.getElementById('moreIn'); if (d) d.open = true; });
+  await page.fill('#transcript', text);
+}
 async function readExample(page) {
   await page.evaluate(() => { try { localStorage.removeItem('aog_genpack_job_v1'); } catch (e) {} });
   await page.reload(); await page.waitForTimeout(400);
-  await page.fill('#transcript', EXAMPLE);
+  await typeIn(page, EXAMPLE);
   await page.click('#readBtn');
   await expect(page.locator('#summaryCard')).toBeVisible();
 }
@@ -439,6 +444,36 @@ test('the meter → switch wire uses the sheet\'s length unless a Switch run is 
   const feed = v => G.pickList(v, { layout: '400A MM - 2 ATS inside - UG' }).electrical.filter(l => /^Base: per ATS/.test(l.section) && /^(THHN|EGC)/.test(l.part)).map(l => l.part + ': ' + l.qty);
   expect(feed({ ...base, swRunFt: '' })).toEqual(['THHN, line-side extension: 3 x 8 ft (× 2 ATS)', 'THHN, load side to panel main: 3 x 8 ft (× 2 ATS)', 'EGC, switch to panel: 16 ft']);
   expect(feed({ ...base, swRunFt: 20 })).toEqual(['THHN, line-side extension: 3 x 20 ft (× 2 ATS)', 'THHN, load side to panel main: 3 x 20 ft (× 2 ATS)', 'EGC, switch to panel: 40 ft']);
+});
+
+test('layout: step bar, heard-so-far, stop cards, pinned confirm, package tabs and Send to office', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await expect(page.locator('#steps button.on')).toContainText('RECORD');
+  await typeIn(page, 'Address 1 Test Lane, Naples. Customer Smith.');
+  await expect(page.locator('#heard .y')).toContainText(['Address', 'Customer']);   // ticks off as it's said
+  await expect(page.locator('#heard .n').first()).toBeVisible();
+  await readExample(page);
+  await expect(page.locator('#steps button.on')).toContainText('CHECK');
+  await expect(page.locator('details.stop').first()).toContainText('1234 Example Lane');
+  await expect(page.locator('details.stop.bad')).toContainText('METER AND PANEL');          // meter type wasn't said
+  await expect(page.locator('#confirmBtn')).toHaveText('✓ Confirm (1 missing)');
+  await page.selectOption('[data-k="meterType"]', 'meter main');
+  await expect(page.locator('#confirmBtn')).toHaveText('✓ Confirm & build the package');
+  await expect(page.locator('#steps button.on')).toContainText('CONFIRM');
+  await page.click('#confirmBtn');
+  await expect(page.locator('#steps button.on')).toContainText('PACKAGE');
+  await expect(page.locator('#tsum-lc')).toContainText('Min.', { timeout: 15000 });
+  await expect(page.locator('#tsum-gas')).toContainText('LP-15');
+  await page.click('#pkgTabs [data-tab="riser"]');
+  await expect(page.locator('#riserLayout')).toBeVisible();
+  await expect(page.locator('#lcOut')).toBeHidden();
+  await expect(page.locator('#officeList')).toContainText('Load calc');
+  // no share menu on a desktop: Send to office saves the PDF instead
+  await page.evaluate(() => { window.AOGConfirm = () => Promise.resolve(true); fillAll = async () => true; });
+  const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('#sendOfficeBtn')]);
+  expect(dl.suggestedFilename()).toMatch(/^Walkthrough AI - Smith\.pdf$/);
+  await expect(page.locator('#pkgStatus')).toContainText('attach it to an email');
 });
 
 test('GenPack: read → summary → confirm → package', async ({ page }) => {
@@ -744,7 +779,7 @@ test('AI read: a retired saved model is swapped for the current default and the 
     return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ fields: { sqft: 3700, floodZone: 'AE' }, flags: [] }) }] }) });
   });
   expect(await open(page, '/genpack/')).toEqual([]);
-  await page.fill('#transcript', EXAMPLE);
+  await typeIn(page, EXAMPLE);
   await page.click('#readBtn');
   await expect(page.locator('[data-k="sqft"]')).toHaveValue('3700');
   expect(models.slice(0, 2)).toEqual(['claude-sonnet-4-5', 'claude-sonnet-5-5']);   // (then the double check, on the new model)
@@ -837,7 +872,7 @@ test('GPS address: lists the nearest houses, fills only the one the estimator pi
     body: JSON.stringify({ features: [feat('1238', 'Example Lane', 26.14211, -81.79500), feat('1234', 'Example Lane', 26.14203, -81.79501), feat('1230', 'Example Lane', 26.14260, -81.79500)] }) }));   // after open(): it blocks address lookups
   await page.evaluate(() => { try { localStorage.removeItem('aog_genpack_job_v1'); } catch (e) {} });
   await page.reload(); await page.waitForTimeout(400);
-  await page.click('#gpsBtn');
+  await page.evaluate(() => { document.getElementById('moreIn').open = true; }); await page.click('#gpsBtn');
   const opts = page.locator('#gpsBox .opt');
   await expect(opts).toHaveCount(3);
   await expect(opts.nth(0)).toContainText('1234 Example Lane, Naples');      // nearest first, not the first one Mapbox sent
@@ -847,11 +882,11 @@ test('GPS address: lists the nearest houses, fills only the one the estimator pi
   await opts.nth(0).click();
   await expect(page.locator('#gpsName')).toContainText('1234 Example Lane, Naples · verified on site');
   // narration with no address → the verified one fills it
-  await page.fill('#transcript', 'Customer is Smith. Generator 26 kW natural gas.');
+  await typeIn(page, 'Customer is Smith. Generator 26 kW natural gas.');
   await page.click('#readBtn');
   await expect(page.locator('[data-k="address"]')).toHaveValue('1234 Example Lane, Naples');
   // a different address said on the walk-through is flagged, not silently replaced
-  await page.fill('#transcript', 'Customer is Smith. Address 1238 Example Lane, Naples. Generator 26 kW natural gas.');
+  await typeIn(page, 'Customer is Smith. Address 1238 Example Lane, Naples. Generator 26 kW natural gas.');
   await page.click('#readBtn');
   await expect(page.locator('#flagList')).toContainText('you verified “1234 Example Lane, Naples”');
 });
@@ -912,14 +947,14 @@ test('Property Lookup: after the GPS pick it runs on its own and fills jurisdict
   </script>` }));
   await page.evaluate(() => { try { localStorage.removeItem('aog_genpack_job_v1'); } catch (e) {} });
   await page.reload(); await page.waitForTimeout(400);
-  await page.click('#gpsBtn');
+  await page.evaluate(() => { document.getElementById('moreIn').open = true; }); await page.click('#gpsBtn');
   await page.locator('#gpsBox .opt').first().click();
   await expect(page.locator('#propBox')).toContainText('City of Marco Island', { timeout: 15000 });
   expect(await page.evaluate(() => window.__plSearched)).toBe('671 S Barfield Dr, Marco Island, Florida 34145');
   await expect(page.locator('#propBox')).toContainText('Zoning RSF-3');
   await expect(page.locator('#propBox')).toContainText('front 25 ft · side 7.5 ft · rear 25 ft');
   await expect(page.locator('#propBox')).toContainText('Generator rules');
-  await page.fill('#transcript', 'Customer is Barrett.');
+  await typeIn(page, 'Customer is Barrett.');
   await page.click('#readBtn');
   await expect(page.locator('[data-k="jurisdiction"]')).toHaveValue('City of Marco Island');
   await expect(page.locator('[data-k="bfe"]')).toHaveValue('10');
@@ -995,7 +1030,7 @@ test('Property Lookup: typing the address on the summary looks it up too, and a 
   </script>` }));
   await page.evaluate(() => { try { localStorage.removeItem('aog_genpack_job_v1'); } catch (e) {} });
   await page.reload(); await page.waitForTimeout(400);
-  await page.fill('#transcript', 'Customer is Harcum.');
+  await typeIn(page, 'Customer is Harcum.');
   await page.click('#readBtn');
   await page.evaluate(() => document.querySelectorAll('#summaryCard details').forEach(d => { d.open = true; }));
   await page.fill('[data-k="jurisdiction"]', 'Collier couty'); await page.locator('[data-k="jurisdiction"]').dispatchEvent('change');
@@ -1014,6 +1049,7 @@ test('gas iso: the automatic pick can be changed by hand from the package', asyn
   const auto = await page.evaluate(() => pkg.iso.name);
   await expect(page.locator('#isoChoose option:checked')).toContainText('★');
   const other = await page.evaluate(a => [...document.querySelectorAll('#isoChoose option')].map(o => o.value).find(v => v !== a), auto);
+  await page.evaluate(() => pkgTab('gas'));
   await page.selectOption('#isoChoose', other);
   await expect(page.locator('#gasOut')).toContainText('Picked by hand');
   expect(await page.evaluate(() => pkg.iso.name)).toBe(other);
@@ -1032,6 +1068,7 @@ test('pick sheet: a printable PDF and an Excel of the pick list, and it goes in 
   expect(info.title).toMatch(/^Pick Sheet - /);
   expect(info.rows).toBe(info.n);                              // every pick-list line is on the sheet
   if (process.env.SP) require('fs').writeFileSync(process.env.SP + '/picksheet.pdf', Buffer.from(info.bytes));
+  await page.evaluate(() => pkgTab('picks'));
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('text=📊 Pick sheet Excel')]);
   expect(dl.suggestedFilename()).toMatch(/^Pick Sheet - .*\.xlsx$/);
 });
@@ -1241,7 +1278,7 @@ test('AI double check: a required field still blank after the read gets a focuse
     return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(out) }] }) });
   });
   expect(await open(page, '/genpack/')).toEqual([]);
-  await page.fill('#transcript', 'Address 1234 Example Lane, Naples. Customer Smith. Generac 22 kW. The meter has the main breaker built right in.');
+  await typeIn(page, 'Address 1234 Example Lane, Naples. Customer Smith. Generac 22 kW. The meter has the main breaker built right in.');
   await page.click('#readBtn');
   await expect(page.locator('[data-k="meterType"]')).toHaveValue('meter main');      // "Metermain" from the second look, with its quote
   expect(asks).toEqual(['read', 'check']);
@@ -1255,7 +1292,7 @@ test('misses log: a field the tech fixes is saved with what the transcript said,
   expect(await open(page, '/genpack/')).toEqual([]);
   await readExample(page);
   await expect(page.locator('#missBox')).toBeHidden();
-  await page.fill('#transcript', (await page.inputValue('#transcript')) + ' The meter is the all in one kind on the left wall.');
+  await typeIn(page, (await page.inputValue('#transcript')) + ' The meter is the all in one kind on the left wall.');
   await page.selectOption('[data-k="meterType"]', 'meter main');                // blank → fixed by the tech: a miss
   await page.selectOption('[data-k="meterType"]', 'standard meter');            // the tech's own second edit: not another miss
   const m = await page.evaluate(() => JSON.parse(localStorage.getItem('aog_genpack_misses')));
@@ -1345,7 +1382,7 @@ test('photo checklist: with the AI key, the AI read says what each picture shows
     body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ fields: {}, shots: [{ picture: 1, kind: 'meter' }, { picture: 2, kind: 'genspot' }], flags: [] }) }] }) }));
   expect(await open(page, '/genpack/')).toEqual([]);
   await page.setInputFiles('#photoInput', [{ name: 'a.png', mimeType: 'image/png', buffer: PNG }, { name: 'b.png', mimeType: 'image/png', buffer: PNG }]);
-  await page.fill('#transcript', EXAMPLE);
+  await typeIn(page, EXAMPLE);
   await page.click('#readBtn');
   await expect(page.locator('#shotList .ok')).toHaveCount(2);
   await expect(page.locator('#shotList')).toContainText('✓ the meter / service');
@@ -1641,7 +1678,7 @@ test('panel schedules get their own AI call; the real Panel A / Square D schedul
   const png = await page.evaluate(async () => { const out = []; for (const c of ['#4a7', '#eee', '#ddd', '#888']) { const cv = document.createElement('canvas'); cv.width = 320; cv.height = 240; const g = cv.getContext('2d'); g.fillStyle = c; g.fillRect(0, 0, 320, 240); out.push(cv.toDataURL('image/jpeg').split(',')[1]); } return out; });
   await page.setInputFiles('#photoInput', png.map((b, i) => ({ name: 'pic' + i + '.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(b, 'base64') })));
   await expect(page.locator('#shotList')).toContainText('✓ the panel schedule', { timeout: 15000 });
-  await page.fill('#transcript', 'Customer Smith. Address 1234 Example Lane, Naples.');
+  await typeIn(page, 'Customer Smith. Address 1234 Example Lane, Naples.');
   await page.click('#readBtn');
   await expect(page.locator('#schedBox')).toContainText('Panel schedule — Panel A', { timeout: 15000 });
   await expect(page.locator('#schedBox')).toContainText('Panel schedule — Panel 2');
@@ -1731,7 +1768,7 @@ test('no signal: a read tapped offline runs by itself when signal comes back', a
   let calls = 0;
   await page.route(/api\.anthropic\.com\/v1\/messages/, r => { calls++; return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ fields: { sqft: 2750 }, loads: [], flags: [] }) }] }) }); });
   expect(await open(page, '/genpack/')).toEqual([]);
-  await page.fill('#transcript', EXAMPLE);
+  await typeIn(page, EXAMPLE);
   await context.setOffline(true);
   await page.click('#readBtn');
   await expect(page.locator('#summaryCard')).toBeVisible();
