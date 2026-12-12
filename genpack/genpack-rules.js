@@ -136,6 +136,7 @@
     ['Switch', 'swHeight', 'Switch space height (in)', 'num'],
     ['Switch', 'swSide', 'Switch side of meter', 'select', ['left', 'right']],
     ['Switch', 'lbAccess', 'LB access', 'text'],
+    ['Switch', 'swRunFt', 'Switch run from meter / panel (ft)', 'num'],
     ['Generator spot', 'genSpot', 'Generator spot', 'text'],
     ['Generator spot', 'exhaust', 'Exhaust faces', 'select', ['away from the house', 'along the wall']],
     ['Generator spot', 'toHouseIn', 'To house wall (in)', 'num'],
@@ -190,7 +191,20 @@
   ].map(function (f) { return { group: f[0], key: f[1], label: f[2], type: f[3], options: f[4] || null }; });
 
   // What the summary screen insists on before it builds.
-  var REQUIRED = ['address', 'customer', 'jurisdiction', 'genKw', 'fuel', 'swCount', 'swAmps', 'svcAmps', 'meterType', 'runType', 'runFt'];
+  /* MUST-SAY ITEMS — the RED words of the walk-through script (Brandon + Eric, 2026-12-11); the black words are guidance
+     for the estimator. The package can't be built until these are filled. Tank items only on propane jobs; the
+     E-stop only in the City of Naples. */
+  var REQUIRED = ['address', 'customer', 'jurisdiction', 'hoa',
+    'genBrand', 'genKw', 'cooling', 'fuel', 'swCount', 'swAmps', 'lmModules',
+    'svcAmps', 'meterType', 'panelBrand', 'panelLoc', 'meterConduit', 'utilitySide',
+    'swWidth', 'swHeight', 'swSide', 'lbAccess', 'genSpot', 'runType', 'runFt'];
+  function requiredFor(v) {
+    v = v || {};
+    var r = REQUIRED.slice();
+    if (v.fuel === 'lp') r.push('tankNew', 'tankGal', 'tankPlace', 'tankSpot', 'tankToHouseFt', 'tankPropLineFt');
+    if (/\bcity of naples\b|^naples$/i.test(String(v.jurisdiction || '').trim())) r.push('estopLoc');
+    return r;
+  }
 
   /* ---------------------------------------------------------- parser */
   // Keys on the bold words of Eric's walk-through script. Returns {v:{}, src:{}}.
@@ -300,6 +314,7 @@
       put('swWidth', +r[1]); put('swHeight', +r[2]); put('swSide', r[3]);
     }
     if ((r = m(/\blb access[:,]?\s*(clear|blocked by .+?)\./))) put('lbAccess', grab(/\blb access[:,]?\s*(clear|blocked by .+?)\./));
+    if ((r = m(/\bswitch run[:,]?\s*(?:is\s+)?(?:about\s+)?(\d+(?:\.\d+)?)\s*(?:feet|foot|ft)\b/))) put('swRunFt', +r[1]);
 
     var gs = seg(/\bgenerator spot\b/, [/\bwire run\b/, /\be-?stop\b/]);
     if (gs) {
@@ -1082,6 +1097,8 @@
 
     function qtyOf(l, sectionRun) {
       var rule = l.rule || '', q = l.qty, num = n(q), mult = /^Per ATS/.test(rule) ? (two ? 2 : 1) : 1;
+      // the meter / panel → switch wire: the sheet's length unless the estimator said a Switch run
+      if (+v.swRunFt > 0 && /^Base: per ATS \(/.test(l.section || '') && /^(THHN|EGC)\b/.test(l.part)) { q = String(q).replace(/\d+(?:\.\d+)?\s*ft\b/, (+v.swRunFt) + ' ft'); num = n(q); }
       var L = sectionRun;
       if (/^Fixed \+ 2 per added 90/.test(rule)) return { q: (num || 0) + 2 * Math.max(0, n90 - base90(l.section)) };
       if (/^Fixed \+ added 90s/.test(rule)) return { q: (num || 0) + Math.max(0, n90 - base90(l.section)) };
@@ -1567,7 +1584,7 @@
     riserGroup: riserGroup, riserLabel: riserLabel, isoGroup: isoGroup, isoLabel: isoLabel,
     panelFlags: panelFlags,
     gasApplianceList: gasApplianceList, syncAppliances: syncAppliances,
-    SRC: SRC, FIELDS: FIELDS, REQUIRED: REQUIRED,
+    SRC: SRC, FIELDS: FIELDS, REQUIRED: REQUIRED, requiredFor: requiredFor,
     useSheet: useSheet, sheetInfo: sheetInfo, estimateToFields: estimateToFields,
     wordsToDigits: wordsToDigits, parseScript: parseScript, defaultMethod: defaultMethod,
     stripDefault: stripDefault, tonsKw: tonsKw,

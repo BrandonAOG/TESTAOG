@@ -27,6 +27,20 @@ End of walk-through.`;
 test.describe('rules (no browser)', () => {
   test.beforeEach(({}, info) => test.skip(info.project.name !== 'desktop', 'node checks run once'));
 
+  test('the red (must-say) items: tank only for propane, E-stop only for the City of Naples', () => {
+    const G = rules();
+    const base = G.requiredFor({});
+    ['address', 'hoa', 'lmModules', 'swWidth', 'swSide', 'lbAccess', 'genSpot', 'runType'].forEach(k => expect(base).toContain(k));
+    expect(base).not.toContain('tankSpot'); expect(base).not.toContain('estopLoc');
+    expect(G.requiredFor({ fuel: 'lp' })).toEqual(expect.arrayContaining(['tankNew', 'tankGal', 'tankPlace', 'tankSpot', 'tankToHouseFt', 'tankPropLineFt']));
+    expect(base).not.toContain('swRunFt');   // the sheet's length stands unless a Switch run is said
+    expect(G.parseScript('LB access clear. Switch run six feet from the meter.').v.swRunFt).toBe(6);
+    expect(G.parseScript('Switch run: about twelve feet.').v.swRunFt).toBe(12);
+    expect(G.requiredFor({ fuel: 'ng' })).not.toContain('tankSpot');
+    expect(G.requiredFor({ jurisdiction: 'City of Naples' })).toContain('estopLoc');
+    expect(G.requiredFor({ jurisdiction: 'Collier County (Naples)' })).not.toContain('estopLoc');
+  });
+
   test('spoken numbers become digits', () => {
     const G = rules();
     expect(G.wordsToDigits('forty-five feet')).toBe('45 feet');
@@ -360,19 +374,57 @@ async function readExample(page) {
   await page.click('#readBtn');
   await expect(page.locator('#summaryCard')).toBeVisible();
 }
+// the red (must-say) items the test's words didn't cover get a stand-in answer, the way an estimator would type them
+async function fillRequired(page) {
+  await page.evaluate(() => { document.querySelectorAll('#summaryCard details').forEach(d => { d.open = true; }); });
+  const blank = await page.evaluate(() => G.requiredFor(job.v).filter(k => job.v[k] == null || String(job.v[k]).trim() === ''));
+  for (const k of blank) {
+    const el = page.locator(`[data-k="${k}"]`).first();
+    if (!(await el.count())) continue;
+    if (await el.evaluate(e => e.tagName === 'SELECT')) {
+      const v = await el.evaluate(e => [...e.options].map(o => o.value).filter(Boolean)[0]); await el.selectOption(v);
+    } else await el.fill(await el.evaluate(e => e.type === 'number' ? '30' : 'test'));
+  }
+}
 async function confirmJob(page) {
   await page.selectOption('[data-k="meterType"]', 'meter main');
+  await fillRequired(page);
   await page.click('#confirmBtn');
   await expect(page.locator('#packageCard')).toBeVisible();
   await expect(page.locator('#lcOut')).toContainText('Min. generator', { timeout: 15000 });
 }
 
+test('missing red items only warn: Cancel stays on the summary, Build anyway builds and flags them MISSING', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  await page.selectOption('[data-k="meterType"]', 'meter main');
+  await page.evaluate(() => { job.v.hoa = ''; job.v.lbAccess = ''; window.__asked = ''; window.AOGConfirm = m => { window.__asked = m; return Promise.resolve(false); }; });
+  await page.click('#confirmBtn');
+  await expect(page.locator('#confirmStatus')).toContainText('Missing:');
+  expect(await page.evaluate(() => window.__asked)).toContain('HOA');
+  await expect(page.locator('#packageCard')).toBeHidden();
+  await page.evaluate(() => { window.AOGConfirm = () => Promise.resolve(true); });
+  await page.click('#confirmBtn');
+  await expect(page.locator('#packageCard')).toBeVisible();
+  await expect(page.locator('#checksOut .missing-gate')).toContainText('HOA');
+});
+
+test('the meter → switch wire uses the sheet\'s length unless a Switch run is said', () => {
+  test.skip(test.info().project.name !== 'desktop', 'node checks run once');
+  const G = rules(); const base = G.parseScript(EXAMPLE).v;
+  const feed = v => G.pickList(v, { layout: '400A MM - 2 ATS inside - UG' }).electrical.filter(l => /^Base: per ATS/.test(l.section) && /^(THHN|EGC)/.test(l.part)).map(l => l.part + ': ' + l.qty);
+  expect(feed({ ...base, swRunFt: '' })).toEqual(['THHN, line-side extension: 3 x 8 ft (× 2 ATS)', 'THHN, load side to panel main: 3 x 8 ft (× 2 ATS)', 'EGC, switch to panel: 16 ft']);
+  expect(feed({ ...base, swRunFt: 20 })).toEqual(['THHN, line-side extension: 3 x 20 ft (× 2 ATS)', 'THHN, load side to panel main: 3 x 20 ft (× 2 ATS)', 'EGC, switch to panel: 40 ft']);
+});
+
 test('GenPack: read → summary → confirm → package', async ({ page }) => {
   const errs = await open(page, '/genpack/');
   expect(errs).toEqual([]);
   await readExample(page);
-  // meter type isn't in the script: it's flagged missing and blocks the build
+  // meter type isn't in the script: it's flagged missing, and Cancel on the warning keeps the build from running
   await expect(page.locator('#flagList')).toContainText('Missing: Meter type');
+  await page.evaluate(() => { window.AOGConfirm = () => Promise.resolve(false); });
   await page.click('#confirmBtn');
   await expect(page.locator('#confirmStatus')).toContainText('Meter type');
   await expect(page.locator('#packageCard')).toBeHidden();

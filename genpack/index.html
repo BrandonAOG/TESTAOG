@@ -495,7 +495,9 @@ var SHOT_NAMES={ panel:'a panel with the cover off', schedule:'the panel schedul
   breakers:'the breakers and their sizes (door open, inner cover on)' };   // not on the permit list — it's for reading breaker sizes
 var SHOT_FROM_LABEL={ 'Breakers (sizes)':'breakers', 'Meter / service':'meter', 'Panel':'panel', 'Panel schedule':'schedule', 'Nameplate':'nameplate', 'Generator spot':'genspot', 'Gas meter':'gasmeter', 'Tank spot':'tank' };
 function shotsNeeded(){ var v=job.v||{}, k=['panel','schedule','meter','genspot'];
-  if(v.fuel==='lp') k.push('tank'); if(v.fuel==='ng') k.push('gasmeter'); if(v.hasPool==='yes') k.push('poolpanel'); k.push('nameplate'); return k; }
+  if(v.fuel==='lp') k.push('tank'); if(v.fuel==='ng') k.push('gasmeter'); if(v.hasPool==='yes') k.push('poolpanel'); return k; }
+// nice to have, not a must (Eric: nameplates "when possible") — shown on the checklist, never flagged missing
+var SHOTS_OPTIONAL=['nameplate'];
 function shotCheck(){
   var have={}, sorted=0;
   photos.forEach(function(p){ var k=p.kind||SHOT_FROM_LABEL[p.label]; if(k){ have[k]=1; sorted++; } (p.kinds||[]).forEach(function(x){ have[x]=1; }); });
@@ -507,6 +509,7 @@ function renderShotList(){
   if(!photos.length && !(job.v && Object.keys(job.v).length)){ el.innerHTML=''; return; }
   var c=shotCheck();
   el.innerHTML='Pictures the permit needs: '+c.need.map(function(k){ return '<span class="'+(c.have[k]?'ok':'no')+'">'+(c.have[k]?'✓ ':'✗ ')+esc(SHOT_NAMES[k])+'</span>'; }).join(' · ')+
+    SHOTS_OPTIONAL.map(function(k){ return ' · <span class="'+(c.have[k]?'ok':'')+'" style="'+(c.have[k]?'':'color:var(--text2)')+'">'+(c.have[k]?'✓ ':'○ ')+esc(SHOT_NAMES[k])+' (when possible)</span>'; }).join('')+
     (photos.length && !c.sure ? '<br><i>Snap them at each stop while recording, or add the AI key, so they can be checked.</i>' : '')+
     photos.map(function(p,i){ return p.retake ? '<br><span class="no">📷 Retake picture '+(i+1)+(p.label?' ('+esc(p.label)+')':'')+': '+esc(p.retake)+'</span>' : ''; }).join('');
 }
@@ -660,7 +663,7 @@ function sigDiff(a,b){ if(!a||!b||a.length!==b.length) return 999; var s=0; for(
 async function findShots(file){
   var room=MAX_PICS-photos.length; if(room<=0 || !getKey() || navigator.onLine===false) return;
   var have=shotCheck().have;
-  var need=shotsNeeded().filter(function(k){ return !have[k]; }); if(!need.length) return;
+  var need=shotsNeeded().concat(SHOTS_OPTIONAL).filter(function(k){ return !have[k]; }); if(!need.length) return;   // a nameplate frame is still worth finding
   setStatus('busy','Looking through the video for the panel schedule, panels and nameplates…');
   // a small frame every second (up to 180 of them), scored for "printed label" and kept small for the AI
   var frames=(await framesAt(file, function(dur){ var step=Math.max(1, dur/180), out=[]; for(var t=0.5;t<dur-0.2;t+=step) out.push(t); return out.length?out:[0.1]; }, {max:384, q:0.6, score:true, bail:180000})).filter(Boolean);
@@ -1429,7 +1432,7 @@ async function aiReadWith(text, model){
    "the transcript says this somewhere? quote it." A filled answer must come with the words it came from, and
    the quote must really be in the transcript (so it can't be made up); it's shown on the summary as a flag. */
 async function aiDoubleCheck(text){
-  var blank=G.REQUIRED.filter(function(k){ return isBlank(job.v[k]); }); if(!blank.length || !getKey()) return;
+  var blank=G.requiredFor(job.v).filter(function(k){ return isBlank(job.v[k]); }); if(!blank.length || !getKey()) return;
   var known={}; G.FIELDS.forEach(function(f){ known[f.key]=f; });
   var ask=blank.map(function(k){ var f=known[k]; return '- '+k+' ('+f.label+')'+(f.options?': one of '+f.options.filter(Boolean).join(' | '):(f.type==='num'?': number':'')); }).join('\n');
   var prompt='Below is a standby-generator site walk-through written out by phone speech-to-text (words can be run together or misheard, e.g. "metermain" = meter main). '+
@@ -1480,11 +1483,11 @@ function renderSummary(){
       if(/^tank|^dome$|^teeHouse$|^gph$/.test(f.key) && ng) return false;
       if(/^ngMeter/.test(f.key) && lp) return false;
       return true; });
-    var miss=list.filter(function(f){ return G.REQUIRED.indexOf(f.key)>=0 && isBlank(job.v[f.key]); }).length;
+    var miss=list.filter(function(f){ return G.requiredFor(job.v).indexOf(f.key)>=0 && isBlank(job.v[f.key]); }).length;
     var filled=list.filter(function(f){ return !isBlank(job.v[f.key]); }).length;
     h+='<details class="grp"'+(miss||g==='Job'||g==='Contract'?' open':'')+'><summary>'+esc(g)+'<span class="cnt">'+filled+'/'+list.length+(miss?' · '+miss+' missing':'')+'</span></summary>';
     list.forEach(function(f){
-      var val=job.v[f.key], s=job.src[f.key], req=G.REQUIRED.indexOf(f.key)>=0, blank=isBlank(val);
+      var val=job.v[f.key], s=job.src[f.key], req=G.requiredFor(job.v).indexOf(f.key)>=0, blank=isBlank(val);
       var cls='frow'+(req?' req':'')+(req&&blank?' missing':'')+(s==='ai'?' ai':'');
       var input;
       if(f.options){ var opts=f.options.slice(); if(opts[0]!=='') opts.unshift('');
@@ -1501,7 +1504,7 @@ function renderSummary(){
       noteMiss(k, f, val);
       if(val===''){ delete job.v[k]; delete job.src[k]; } else { job.v[k]= f.type==='num' && isFinite(+val) ? +val : val; job.src[k]='typed'; }
       job.confirmed=false; $('packageCard').style.display='none'; saveJob();
-      var row=el.closest('.frow'), b=row.querySelector('.src'), req=G.REQUIRED.indexOf(k)>=0;
+      var row=el.closest('.frow'), b=row.querySelector('.src'), req=G.requiredFor(job.v).indexOf(k)>=0;
       row.classList.remove('ai'); row.classList.toggle('missing', req && val==='');
       b.className='src '+(val===''?(req?'missing':''):'typed'); b.textContent= val===''?(req?'missing':'—'):'typed';
       if(k==='fuel'||k==='genBrand') renderSummary(); else renderFlags();
@@ -1546,7 +1549,7 @@ function gasMeterCheck(){
 }
 function summaryFlags(){
   var out=[], v=job.v;
-  G.REQUIRED.forEach(function(k){ if(isBlank(v[k])){ var f=G.FIELDS.filter(function(x){return x.key===k;})[0]; out.push({cls:'bad',t:'Missing: '+f.label}); } });
+  G.requiredFor(job.v).forEach(function(k){ if(isBlank(v[k])){ var f=G.FIELDS.filter(function(x){return x.key===k;})[0]; out.push({cls:'bad',t:'Missing: '+f.label}); } });
   if((photos.length||survey) && !getKey()) out.push({cls:'bad',t:'Pictures and the survey aren’t read without an AI key — add it under ⚙ AI setup, then tap ✨ Read again.'});
   var sh=shotCheck(); if(sh.missing.length) out.push({cls:'bad',t:'📷 '+(photos.length?(sh.sure?'No picture of: ':'Pictures can’t be sorted without the AI key — make sure you have: '):'No pictures yet — you need: ')+sh.missing.map(function(k){ return SHOT_NAMES[k]; }).join(', ')+'. Take them before you leave.'});
   var ai=Object.keys(job.src).filter(function(k){return job.src[k]==='ai';});
@@ -1638,9 +1641,13 @@ async function sendMisses(){
 }
 function renderFlags(){ $('flagList').innerHTML = summaryFlags().map(function(f){ return '<li class="'+f.cls+'">'+esc(f.t)+'</li>'; }).join(''); }
 
-function confirmSummary(){
-  var miss=G.REQUIRED.filter(function(k){ return isBlank(job.v[k]); });
-  if(miss.length){ setStatus('err','Fill the missing items first: '+miss.map(function(k){ return G.FIELDS.filter(function(f){return f.key===k;})[0].label; }).join(', ')+'.', $('confirmStatus')); return; }
+function missingLabels(){ return G.requiredFor(job.v).filter(function(k){ return isBlank(job.v[k]); }).map(function(k){ return G.FIELDS.filter(function(f){return f.key===k;})[0].label; }); }
+async function confirmSummary(){
+  var miss=missingLabels();
+  if(miss.length){
+    var ok=await confirmBox('Still missing (red on the script):\n• '+miss.join('\n• ')+'\n\nBuild the package anyway? These will be flagged MISSING for the office.','MISSING ITEMS','Build anyway');
+    if(!ok){ setStatus('err','Missing: '+miss.join(', ')+'. Fill them in above, or tap Confirm again to build anyway.', $('confirmStatus')); return; }
+  }
   setStatus(null,null,$('confirmStatus'));
   job.confirmed=true; job.confirmedAt=Date.now(); job.layout=''; job.kwDrawing=''; saveJob(); buildPackage();
   $('packageCard').scrollIntoView({behavior:'smooth',block:'start'});
@@ -1678,7 +1685,8 @@ function chkRow(c){
 function renderChecks(){
   var c=pkg.checks, top=c.filter(function(x){return x.result==='warn'||x.result==='cant'||x.result==='pass';}), conf=c.filter(function(x){return x.result==='confirm';}), info=c.filter(function(x){return x.result==='info';});
   var areas=G.areasFor(job.v);
-  $('checksOut').innerHTML = (areas.length?'':'<div class="gate">No city/county rows matched “'+esc(job.v.jurisdiction||'')+'” — only the statewide, NFPA, NEC and company rules ran.</div>')+
+  var miss=missingLabels();
+  $('checksOut').innerHTML = (miss.length?'<div class="gate missing-gate"><b>MISSING</b> — not said on the walk-through: '+esc(miss.join(', '))+'. Get these before the job goes out.</div>':'')+(areas.length?'':'<div class="gate">No city/county rows matched “'+esc(job.v.jurisdiction||'')+'” — only the statewide, NFPA, NEC and company rules ran.</div>')+
     top.map(chkRow).join('')+
     '<details class="grp"><summary>Confirm on site<span class="cnt">'+conf.length+'</span></summary><div style="padding:8px">'+conf.map(chkRow).join('')+'</div></details>'+
     '<details class="grp"><summary>Notes<span class="cnt">'+info.length+'</span></summary><div style="padding:8px">'+info.map(chkRow).join('')+'</div></details>';
