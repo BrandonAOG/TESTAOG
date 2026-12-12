@@ -1735,6 +1735,7 @@ function isoSlots(){ if(!_isoSlots) _isoSlots=fetch('../isos/slots.json').then(f
    into the free room under it; only when there's no room does the text get smaller. */
 async function overlay(raw, plan){
   var P=PDFLib, doc=await P.PDFDocument.load(raw), page=doc.getPages()[0];
+  if(plan.hide && plan.hide.length) plan.hidden=await hidePictures(doc, page, plan.hide);
   var F={}; for (var k of ['Helvetica','HelveticaBold','TimesRoman','TimesRomanBold']) F[k]=await doc.embedFont(P.StandardFonts[k]);
   var C=function(c,d){ c=c||d; return P.rgb(c[0],c[1],c[2]); };
   plan.edits.forEach(function(e){
@@ -2587,6 +2588,25 @@ function saveBytes(bytes, name){
 }
 
 /* ---------- riser PDF ---------- */
+var _estopHashes=null;
+function estopHashes(){ if(!_estopHashes) _estopHashes=fetch('../risers/estop.json').then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); }).then(function(j){ return j.hashes||[]; }).catch(function(e){ _estopHashes=null; throw e; }); return _estopHashes; }
+// Pictures whose raw stream is on the list are swapped for a see-through 1-pixel image, so they drop out of the drawing.
+async function hidePictures(doc, page, hashes){
+  var P=PDFLib, want={}, n=0; hashes.forEach(function(h){ want[h]=1; });
+  var res=page.node.Resources(), xo=res && res.lookup(P.PDFName.of('XObject')); if(!xo) return 0;
+  var clear=null;
+  for (var ent of xo.entries()){
+    var ref=ent[1], o=doc.context.lookup(ref); if(!o || !o.dict || !o.contents || String(o.dict.get(P.PDFName.of('Subtype')))!=='/Image') continue;
+    var d=new Uint8Array(await crypto.subtle.digest('SHA-1', o.contents)), hex=''; for (var i=0;i<d.length;i++) hex+=('0'+d[i].toString(16)).slice(-2);
+    if(!want[hex] || !(ref instanceof P.PDFRef)) continue;
+    if(!clear){
+      var mask=doc.context.register(doc.context.stream(new Uint8Array([0]),{Type:'XObject',Subtype:'Image',Width:1,Height:1,ColorSpace:'DeviceGray',BitsPerComponent:8}));
+      clear={Type:'XObject',Subtype:'Image',Width:1,Height:1,ColorSpace:'DeviceGray',BitsPerComponent:8,SMask:mask};
+    }
+    doc.context.assign(ref, doc.context.stream(new Uint8Array([255]), clear)); n++;
+  }
+  return n;
+}
 var _riserSlots=null;
 function riserSlots(){ if(!_riserSlots) _riserSlots=fetch('../risers/slots.json').then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); }).catch(function(e){ _riserSlots=null; throw e; }); return _riserSlots; }
 // The riser with the address, the ASE wording and the sheet's generator-run sizes written on it.
@@ -2595,7 +2615,9 @@ async function riserBytes(){
   var name=G.riserFile(job.layout, job.kwDrawing, job.grounding), raw=await AOGRisers.get(name);
   if(!window.PDFLib) return raw;
   var all=await riserSlots().catch(function(){ return {}; });
-  return overlay(raw, G.riserFill(job.v, all[name]));
+  var plan=G.riserFill(job.v, all[name]);
+  if(!G.estopNeeded(job.v)) plan.hide=await estopHashes().catch(function(){ return null; });   // E-stop + its placard: City of Naples only
+  return overlay(raw, plan);
 }
 async function viewRiser(){
   setStatus('busy','Opening the riser…',$('pkgStatus'));

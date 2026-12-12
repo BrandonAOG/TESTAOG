@@ -132,6 +132,7 @@ var PRECACHE_URLS = [
   './genpack/speech.js',
   './isos/slots.json',
   './risers/slots.json',
+  './risers/estop.json',
   './genpack/genpack-sheet.json',
   './genpack-fill.js',
   './risers/index.json',

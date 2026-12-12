@@ -41,6 +41,14 @@ test.describe('rules (no browser)', () => {
     expect(G.requiredFor({ jurisdiction: 'Collier County (Naples)' })).not.toContain('estopLoc');
   });
 
+  test('Kohler / EverX step: EverX is read as the Kohler family, with its separate control run and backed-up panel', () => {
+    const G = rules();
+    const v = G.parseScript('Generator EverX 20 kW, air-cooled. Control run: separate three quarter inch conduit, underground, forty-five feet. Backed-up panel for the charger: Panel A. End of walk-through.').v;
+    expect([v.genBrand, v.genModel, v.genKw]).toEqual(['Kohler', 'EverX', 20]);
+    expect(v.controlRun).toMatch(/separate 3 quarter inch conduit, underground, 45 feet/);
+    expect(v.backedUpPanel).toBe('Panel A');
+  });
+
   test('spoken numbers become digits', () => {
     const G = rules();
     expect(G.wordsToDigits('forty-five feet')).toBe('45 feet');
@@ -323,10 +331,10 @@ test.describe('rules (no browser)', () => {
     expect(idx.layouts.some(l => l.files.includes(file))).toBe(true);
   });
 
-  test('every gas iso GenPack can name is in Eric\'s 88-file list', () => {
+  test('every gas iso GenPack can name is in Eric\'s 92-file list', () => {
     const G = rules();
-    expect(G.isoList('AC').length).toBe(49);
-    expect(G.isoList('LC').length).toBe(39);
+    expect(G.isoList('AC').length).toBe(51);
+    expect(G.isoList('LC').length).toBe(41);
     const cases = [
       { fuel: 'ng', tieIn: '2 psi house line', genOnStand: 'yes' }, { fuel: 'ng', gasPolyFt: 40 }, { fuel: 'ng', gasRigidFt: 10, gasPolyFt: 30, gasOrder: 'rigid → poly' },
       { fuel: 'ng', tieIn: 'attic CSST', gasCsstFt: 30, gasPolyFt: 20 }, { fuel: 'lp', tankNew: 'new', tankGal: '120', tankCount: 3, tankPlace: 'AG', gasPolyFt: 20 },
@@ -349,6 +357,13 @@ test.describe('rules (no browser)', () => {
       'AC CSST-02A LP Underground Tank - Concrete Dome - 2psi - Attic CSST - Underground Poly to Gen',
       'LC CSST-02B LP Underground Tank - Standard Dome - 2psi - Attic CSST - Above-Ground Rigid to Gen'
     ]);
+    // 12/12/26: a new tee in the existing underground poly (existing meter or existing tank)
+    const said = G.parseScript('Fuel natural gas. Gas tie-in: new tee in the existing underground poly.').v;
+    expect(said.tieIn).toBe('tee in existing poly');
+    expect(G.isoPick({ ...said, fuel: 'ng' }).name).toBe('AC NG-09B Existing Meter - New Tee in Existing Underground Poly - Underground Poly to Gen');
+    expect(G.isoPick({ fuel: 'lp', cooling: 'liquid', tankPlace: 'UG', tieIn: 'tee in existing poly' }).name).toBe('LC LP-18A Existing LP System - Underground Tank - New Tee in Existing Underground Poly - Underground Poly to Gen');
+    const ag = G.isoPick({ fuel: 'lp', tankNew: 'existing', tankPlace: 'AG', tieIn: 'tee in existing poly' });
+    expect(ag.code).toBe('LP-18A'); expect(ag.notes.join(' ')).toMatch(/drawn with an underground tank/);
     const list = read('genpack/genpack-rules.js');
     expect(list).not.toMatch(/sk-ant-|x-api-key':\s*'/);
   });
@@ -408,6 +423,14 @@ test('missing red items only warn: Cancel stays on the summary, Build anyway bui
   await page.click('#confirmBtn');
   await expect(page.locator('#packageCard')).toBeVisible();
   await expect(page.locator('#checksOut .missing-gate')).toContainText('HOA');
+});
+
+test('the E-stop parts are on the pick list only for City of Naples jobs', () => {
+  test.skip(test.info().project.name !== 'desktop', 'node checks run once');
+  const G = rules(); const base = G.parseScript(EXAMPLE).v;
+  const estop = v => { const p = G.pickList(v, { layout: '400A MM - 2 ATS beside MM - UG' }); return [...p.electrical.filter(l => l.section === 'E-stop' || /\be-?stop\b/i.test(l.note || '') || /^E-stop$/.test(l.part)), ...p.info.filter(t => /^E-stop\b/.test(t))].length; };
+  expect(estop({ ...base, jurisdiction: 'City of Naples', estopFt: 10 })).toBeGreaterThan(0);
+  expect(estop({ ...base, jurisdiction: 'Collier County' })).toBe(0);
 });
 
 test('the meter → switch wire uses the sheet\'s length unless a Switch run is said', () => {
@@ -525,11 +548,11 @@ test('Hub: GenPack card is in the Estimate group and opens the tool', async ({ p
 });
 
 /* ---------------------------------------------------------- gas isos (isos/) */
-test('isos: the 88 packed isos, their fill-in spots and the sheet\'s iso list all name the same files', () => {
+test('isos: the 92 packed isos, their fill-in spots and the sheet\'s iso list all name the same files', () => {
   test.skip(test.info().project.name !== 'desktop', 'file check');
   const G = rules(), idx = JSON.parse(read('isos/index.json')), slots = JSON.parse(read('isos/slots.json'));
   const packed = idx.groups.flatMap(g => g.files).sort();
-  expect(packed.length).toBe(88);
+  expect(packed.length).toBe(92);
   expect(Object.keys(slots).sort()).toEqual(packed);
   const named = [...G.isoList('AC').map(n => 'AC ' + n), ...G.isoList('LC').map(n => 'LC ' + n)].sort();
   expect(named).toEqual(packed);
@@ -582,6 +605,25 @@ test('risers: all 65 packs are on the hub, versioned, and every riser has its fi
   // Gen-Pro jobs name the cable and its conduit
   const gp = G.riserFill({ ...v, wireMethod: 'Gen-Pro', wireMat: 'AL' }, slots['28kW - 200A MM - ATS inside - UG - Rods']).edits.find(e => e.slot.kind === 'g1').text;
   expect(gp).toMatch(/G1 - 2" PVC to generator: Gen-Pro 1\/0 AL cable/);
+});
+
+test('risers: the E-stop and its placard come off the riser unless the job is in the City of Naples', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough');
+  expect(await open(page, '/genpack/')).toEqual([]);
+  await readExample(page);
+  await confirmJob(page);
+  const look = jur => page.evaluate(async jur => {
+    job.v.jurisdiction = jur; job.layout = '400A MM - 2 ATS beside MM - UG'; job.kwDrawing = 22; job.grounding = 'Rods';
+    const d = await PDFLib.PDFDocument.load(await riserBytes()), P = PDFLib, hashes = await estopHashes();
+    const xo = d.getPages()[0].node.Resources().lookup(P.PDFName.of('XObject')); let estop = 0, clear = 0;
+    for (const [, ref] of xo.entries()) { const o = d.context.lookup(ref); if (!o || !o.dict || String(o.dict.get(P.PDFName.of('Subtype'))) !== '/Image') continue;
+      if (o.dict.get(P.PDFName.of('Width')).asNumber() === 1) { clear++; continue; }
+      const h = [...new Uint8Array(await crypto.subtle.digest('SHA-1', o.contents))].map(b => b.toString(16).padStart(2, '0')).join('');
+      if (hashes.includes(h)) estop++; }
+    return { estop, clear };
+  }, jur);
+  expect(await look('City of Naples')).toEqual({ estop: 2, clear: 0 });    // button + placard stay
+  expect(await look('Collier County')).toEqual({ estop: 0, clear: 2 });    // both drop out
 });
 
 test('risers: GenPack opens the picked riser with the job written on it', async ({ page }) => {

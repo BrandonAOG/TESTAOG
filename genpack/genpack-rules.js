@@ -168,7 +168,7 @@
     ['Gas', 'ngMeterNew', 'Gas meter new / existing', 'select', ['new', 'existing']],
     ['Gas', 'ngMeterCfh', 'Gas meter rating (cfh)', 'num'],
     ['Gas', 'newGasMeter', 'New dedicated gas meter', 'select', YN],
-    ['Gas', 'tieIn', 'Gas tie-in', 'select', ['', '2 psi house line', 'tee at existing riser', 'existing riser stub', 'separate riser', 'attic CSST']],
+    ['Gas', 'tieIn', 'Gas tie-in', 'select', ['', '2 psi house line', 'tee at existing riser', 'existing riser stub', 'separate riser', 'tee in existing poly', 'attic CSST']],
     ['Gas', 'existingAppliances', 'Existing gas appliances', 'text'],
     ['Gas', 'tankSpot', 'Tank spot', 'text'],
     ['Gas', 'tankToHouseFt', 'Tank to house (ft)', 'num'],
@@ -198,11 +198,13 @@
     'genBrand', 'genKw', 'cooling', 'fuel', 'swCount', 'swAmps', 'lmModules',
     'svcAmps', 'meterType', 'panelBrand', 'panelLoc', 'meterConduit', 'utilitySide',
     'swWidth', 'swHeight', 'swSide', 'lbAccess', 'genSpot', 'runType', 'runFt'];
+  // the remote E-stop (and its placard on the riser) is a City of Naples requirement only
+  function estopNeeded(v) { return /\bcity of naples\b|^naples$/i.test(String((v || {}).jurisdiction || '').trim()); }
   function requiredFor(v) {
     v = v || {};
     var r = REQUIRED.slice();
     if (v.fuel === 'lp') r.push('tankNew', 'tankGal', 'tankPlace', 'tankSpot', 'tankToHouseFt', 'tankPropLineFt');
-    if (/\bcity of naples\b|^naples$/i.test(String(v.jurisdiction || '').trim())) r.push('estopLoc');
+    if (estopNeeded(v)) r.push('estopLoc');
     return r;
   }
 
@@ -230,8 +232,8 @@
 
     if ((r = m(/\bgenerator[:,]?\s+([a-z][^,.]*?)\s*,?\s*(\d+(?:\.\d+)?)\s*(?:kw|kilowatt)/))) {
       var gm = grab(/\bgenerator[:,]?\s+([a-z][^,.]*?)\s*,?\s*\d+(?:\.\d+)?\s*(?:kw|kilowatt)/) || '';
-      if (/\b(?:size|will|probably|be|is|going|gonna|about|around|should|would|it'?s|we|our)\b/i.test(gm) && !/generac|kohler|rehlko|briggs|cummins|champion/i.test(gm)) gm = '';   // "Generator size will probably be 26 kW" is not a model
-      var brand = /kohler/i.test(gm) ? 'Kohler' : /generac/i.test(gm) ? 'Generac' : (gm ? 'Other' : '');
+      if (/\b(?:size|will|probably|be|is|going|gonna|about|around|should|would|it'?s|we|our)\b/i.test(gm) && !/generac|kohler|rehlko|ever-?x|briggs|cummins|champion/i.test(gm)) gm = '';   // "Generator size will probably be 26 kW" is not a model
+      var brand = /kohler|rehlko|ever-?x/i.test(gm) ? 'Kohler' : /generac/i.test(gm) ? 'Generac' : (gm ? 'Other' : '');
       if (brand) put('genBrand', brand);
       if (gm) put('genModel', gm);
       put('genKw', +r[2]);
@@ -360,7 +362,8 @@
     }
     if ((r = m(/\b(?:meter )?rated\s*(\d+)\s*cfh/))) put('ngMeterCfh', +r[1]);
     if (/\bnew (?:dedicated )?(?:gas )?meter\b|\bdedicated (?:gas )?meter\b|\bsecond gas meter\b/.test(t) && !/\bno (?:new|dedicated) (?:gas )?meter\b/.test(t)) put('newGasMeter', 'yes');
-    if (/tie into the 2 psi house line|2 psi house line/.test(t)) put('tieIn', '2 psi house line');
+    if (/\btee (?:in|into) (?:the )?existing (?:underground )?poly\b|\bnew tee in (?:the )?existing (?:underground )?poly/.test(t)) put('tieIn', 'tee in existing poly');
+    else if (/tie into the 2 psi house line|2 psi house line/.test(t)) put('tieIn', '2 psi house line');
     else if (/tee at the existing riser/.test(t)) put('tieIn', 'tee at existing riser');
     else if (/existing riser stub/.test(t)) put('tieIn', 'existing riser stub');
     else if (/appliances on a separate riser|separate riser/.test(t)) put('tieIn', 'separate riser');
@@ -400,7 +403,7 @@
     // ABB panel… the electrical run will be 35 feet along the wall…"). Only fills what the script words didn't.
     function fill(k, val) { if (v[k] === undefined && val !== undefined && val !== null && val !== '' && !(typeof val === 'number' && !isFinite(val))) put(k, val); }
     if ((r = m(/\b(\d{2}(?:\.\d)?)\s*(?:kw|k\.?w\.?|kilowatts?)\b/))) fill('genKw', +r[1]);
-    if ((r = m(/\b(generac|kohler|rehlko|briggs|cummins|champion)\b/))) fill('genBrand', /generac/.test(r[1]) ? 'Generac' : /kohler|rehlko/.test(r[1]) ? 'Kohler' : 'Other');
+    if ((r = m(/\b(generac|kohler|rehlko|ever-?x|briggs|cummins|champion)\b/))) fill('genBrand', /generac/.test(r[1]) ? 'Generac' : /kohler|rehlko|ever-?x/.test(r[1]) ? 'Kohler' : 'Other');
     if ((r = m(/\b(\d{3})\s*(?:amps?|a)\s+(?:meter(?:[- ]main)?|service(?![- ]rated)|main breaker|disconnect)\b/))) fill('svcAmps', r[1]);
     // "a 200 amp service rated transfer switch" / "two 200 amp transfer switches"
     if ((r = m(/\b(?:(a|an|one|1|two|2)\s+)?(\d{3})\s*(?:amps?|a)\s+((?:service[- ]rated\s+)?(?:automatic\s+)?)(?:transfer switch(?:es)?|ats)\b/))) {
@@ -462,7 +465,7 @@
     var muni = String(d.parcel || '').replace(/[\d\-\/.#]+/g, ' ').replace(/\s+/g, ' ').replace(/^[\s,/|-]+|[\s,/|-]+$/g, '');
     if (muni.length > 2) put('jurisdiction', muni);
     var brand = String(d.gen_brand || '');
-    if (brand) { put('genBrand', /kohler|rehlko/i.test(brand) ? 'Kohler' : /generac/i.test(brand) ? 'Generac' : 'Other'); put('genModel', brand); }
+    if (brand) { put('genBrand', /kohler|rehlko|ever-?x/i.test(brand) ? 'Kohler' : /generac/i.test(brand) ? 'Generac' : 'Other'); put('genModel', brand); }
     put('genKw', num(d.gen_size));
     var pl = arr('placement'); if (pl.length) put('genSpot', pl.join(' / ').toLowerCase() + ' of the house');
     put('runFt', num(d.elec_run_ft));
@@ -847,7 +850,9 @@
     var id = 'CSST-02' + 'AB'.charAt(i);
     return a.concat(['Above-Ground Rigid to Gen', 'Underground Poly to Gen'].map(function (end) {
       return { ID: id, Template: 'LP Underground Tank - ' + dome + ' Dome - 2psi - Attic CSST - ' + end, 'AC set (air-cooled)': 'Yes', 'LC set (liquid-cooled)': 'Yes' }; }));
-  }, []);
+  }, []).concat([
+    { ID: 'LP-18A', Template: 'Existing LP System - Underground Tank - New Tee in Existing Underground Poly - Underground Poly to Gen', 'AC set (air-cooled)': 'Yes', 'LC set (liquid-cooled)': 'Yes' },
+    { ID: 'NG-09B', Template: 'Existing Meter - New Tee in Existing Underground Poly - Underground Poly to Gen', 'AC set (air-cooled)': 'Yes', 'LC set (liquid-cooled)': 'Yes' }]);
   function isoList(set) {
     var rows = need().isos, have = {}; rows.forEach(function (r) { have[r.ID] = 1; });
     return rows.concat(EXTRA_ISOS.filter(function (r) { return !have[r.ID]; }))
@@ -868,6 +873,7 @@
       else if (v.tieIn === 'existing riser stub') code = 'NG-08';
       else if (v.tieIn === 'tee at existing riser') code = 'NG-09';
       else if (v.tieIn === 'separate riser') code = 'NG-09A';
+      else if (v.tieIn === 'tee in existing poly') code = 'NG-09B';
       else if (poly && bigPoly) code = 'NG-07';
       else if (poly && rigid) code = firstRigid ? (stand ? 'NG-05' : 'NG-04') : 'NG-06';
       else if (poly) code = stand ? 'NG-06B' : 'NG-06A';
@@ -882,10 +888,12 @@
       if (!v.tankPlace) notes.push('Tank above ground or underground not heard — picked the above-ground drawing. Say "underground tank" / "above-ground tank" (or set it on the summary), or pick another iso.');
       // The "Existing LP System" drawings connect at an existing riser. An existing tank with a NEW poly run from the tank
       // to the generator (nothing said about a riser stub / tee) is drawn like a tank job — note that the tank is existing.
+      if (v.tieIn === 'tee in existing poly' && v.tankNew !== 'existing') v = Object.assign({}, v, { tankNew: 'existing' });   // a tee in the existing poly means the tank is there already
       var existingRun = v.tankNew === 'existing' && !v.tieIn && poly > 0;
       if (existingRun) notes.push('Existing tank with a new poly run to the generator — this drawing shows the tank; mark it EXISTING (no change) on the iso.');
       if (v.tankNew === 'existing' && !existingRun) {
-        if (v.tieIn === 'separate riser' && !ug) code = 'LP-10A';
+        if (v.tieIn === 'tee in existing poly') { code = 'LP-18A'; if (v.tankPlace === 'AG') notes.push('LP-18A is drawn with an underground tank — mark the tank above ground on the iso.'); }
+        else if (v.tieIn === 'separate riser' && !ug) code = 'LP-10A';
         else if (v.tieIn === 'tee at existing riser') code = ug ? 'LP-18' : 'LP-10';
         else code = ug ? 'LP-17' : 'LP-09';
       } else if (csst && !ug) code = 'CSST-02';
@@ -1134,6 +1142,8 @@
         if (!l.part) return;
         if (l.status && l.status !== 'Current') return;                       // only Current rows go on a pick list
         var sec = l.section;
+        // E-stop parts (its own section, and the base lines Eric marked E-stop): City of Naples jobs only
+        if (!estopNeeded(v) && (sec === 'E-stop' || /^e-?stop$/i.test(l.part) || /\be-?stop\b/i.test(l.notes || '') || /\be-?stop\b/i.test(l.rule || ''))) return;
         if (/^Job info/.test(sec) || /^Per contract$|^Per permit|^Per load calc|^1 or 2 per layout$|^Rating per contract/.test(l.rule)) { info.push(l.part + (l.notes ? ' — ' + l.notes : '')); return; }
         if (/^Run: /.test(sec) && sec !== RUN_SEC[v.runType]) return;
         if (/^Control run: /.test(sec) && sec !== CTRL_SEC[v.runType]) return;
@@ -1584,7 +1594,7 @@
     riserGroup: riserGroup, riserLabel: riserLabel, isoGroup: isoGroup, isoLabel: isoLabel,
     panelFlags: panelFlags,
     gasApplianceList: gasApplianceList, syncAppliances: syncAppliances,
-    SRC: SRC, FIELDS: FIELDS, REQUIRED: REQUIRED, requiredFor: requiredFor,
+    SRC: SRC, FIELDS: FIELDS, REQUIRED: REQUIRED, requiredFor: requiredFor, estopNeeded: estopNeeded,
     useSheet: useSheet, sheetInfo: sheetInfo, estimateToFields: estimateToFields,
     wordsToDigits: wordsToDigits, parseScript: parseScript, defaultMethod: defaultMethod,
     stripDefault: stripDefault, tonsKw: tonsKw,
