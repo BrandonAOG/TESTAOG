@@ -1,4 +1,4 @@
-AOG gas iso pack (12/10/26 set: 88 isos)
+AOG gas iso pack (12/12/26 set: 92 isos; added LP-18A and NG-09B, new tee in existing underground poly, AC + LC)
 
 - 88 gas isometric PDFs (AC 49 air-cooled, LC 39 liquid-cooled; 12/10/26 added CSST-02A/02B, LP underground tank + attic CSST) packed into 6 iso_<set>_<family>.json.gz files + index.json (32 MB total, from 140 MB of PDFs).
 - Parts the PDFs share (title block, logos, images) are stored once. Every PDF rebuilds byte-for-byte; each is checked against its original SHA-1.
